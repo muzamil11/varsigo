@@ -88,13 +88,13 @@ export function PaperBrowser({ initial }: { initial: PapersData | null }) {
                 <h2 className="mb-3 text-xl font-bold text-foreground">Subjects</h2>
                 <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {folders.map((folder) => (
-                    <li key={folder.id}>
+                    <li key={folder.id} className="min-w-0">
                       <Link
                         href={`/papers/folder/${folder.id}`}
                         className="flex min-h-14 items-center gap-3 rounded-surface border border-line bg-card px-4 py-2.5 hover:bg-inset"
                       >
                         <Folder size={20} className="shrink-0 text-link" aria-hidden />
-                        <span className="min-w-0 flex-1 truncate font-semibold text-foreground">
+                        <span className="min-w-0 flex-1 font-semibold text-foreground [overflow-wrap:anywhere]">
                           {folder.name}
                         </span>
                         <span className="shrink-0 text-sm text-muted">

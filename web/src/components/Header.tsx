@@ -73,7 +73,9 @@ export function Header() {
           <span className="flex h-9 w-9 items-center justify-center rounded-control bg-linear-to-br from-navy to-accent">
             <GraduationCap size={20} className="text-white" aria-hidden />
           </span>
-          <span className="text-lg font-bold tracking-tight text-foreground">NEDHub</span>
+          <span className="text-lg font-bold tracking-tight text-foreground max-[22.5rem]:sr-only">
+            NEDHub
+          </span>
         </Link>
 
         <nav aria-label="Main" className="hidden h-full items-stretch gap-5 lg:flex">

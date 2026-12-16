@@ -59,7 +59,7 @@ export function downloadName(paper: Pick<Paper, 'title' | 'fileUrls'>, index: nu
   return `${paper.title}${paper.fileUrls.length > 1 ? `-page-${index + 1}` : ''}.${ext}`;
 }
 
-const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png'];
+const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 
 /** The "uploads" table has no dedicated file-type column — the file's
  *  extension in its storage URL is the only signal available, so derive the

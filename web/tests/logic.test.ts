@@ -11,6 +11,7 @@ import {
   parseSavedGpa,
 } from '../src/features/gpa/data';
 import { whatsappUrl } from '../src/features/lost-found/data';
+import { getPaperFileType } from '../src/features/papers/data';
 import {
   computeMetricWinnerId,
   computeOverallWinnerId,
@@ -134,4 +135,11 @@ test('links and phone numbers people type', () => {
   assert.equal(whatsappUrl('0300 123-4567'), 'https://wa.me/923001234567');
   assert.equal(whatsappUrl('+92 300 1234567'), 'https://wa.me/923001234567');
   assert.equal(whatsappUrl('12345'), null);
+});
+
+test('every image format in the library opens as an image', () => {
+  for (const ext of ['jpg', 'jpeg', 'PNG', 'webp']) {
+    assert.equal(getPaperFileType(`https://x.test/papers/a.${ext}?v=1`), 'image');
+  }
+  assert.equal(getPaperFileType('https://x.test/papers/a.pdf'), 'pdf');
 });
