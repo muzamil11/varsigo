@@ -1,6 +1,7 @@
 import { isAdminEmail } from '@/lib/admin';
 import { callAdminFunction, isAdminFunctionConfigured } from '@/lib/adminFunction';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
+import { fetchSubmitters } from '@/lib/authors';
 import { sanitizeText } from '@/lib/sanitize';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import { fetchModerationSettings } from '@/features/settings/api';
@@ -165,17 +166,19 @@ interface RawPendingLinkRow {
   url: string;
   folder_id: string | null;
   created_at: string;
-  users: { name: string | null; email: string | null } | null;
 }
 
 export async function fetchPendingImportantLinks(adminEmail: string): Promise<PendingImportantLink[]> {
   assertAdmin(adminEmail);
   try {
-    const { data, error } = await supabase
-      .from('important_links')
-      .select('id, title, subtitle, url, folder_id, created_at, users(name, email)')
-      .eq('approved', false)
-      .order('created_at', { ascending: true });
+    const [{ data, error }, submitters] = await Promise.all([
+      supabase
+        .from('important_links')
+        .select('id, title, subtitle, url, folder_id, created_at')
+        .eq('approved', false)
+        .order('created_at', { ascending: true }),
+      fetchSubmitters('important_links'),
+    ]);
     if (error) throw error;
     return ((data ?? []) as unknown as RawPendingLinkRow[]).map((row) => ({
       id: row.id,
@@ -183,7 +186,7 @@ export async function fetchPendingImportantLinks(adminEmail: string): Promise<Pe
       subtitle: row.subtitle,
       url: row.url,
       folderId: row.folder_id,
-      submittedBy: row.users?.name || row.users?.email || 'Unknown',
+      submittedBy: submitters.get(row.id)?.name || submitters.get(row.id)?.email || 'Unknown',
       createdAt: new Date(row.created_at).toLocaleDateString('en-GB', {
         day: 'numeric',
         month: 'short',

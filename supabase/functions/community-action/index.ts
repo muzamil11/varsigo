@@ -246,6 +246,41 @@ Deno.serve(async (req) => {
       return Response.json({ data }, { headers: corsHeaders });
     }
 
+    // Which questions and answers this student has voted for or reported. The
+    // tables are private, because they say who did what.
+    if (action === 'myActivity') {
+      const own = async (table: string, column: string): Promise<string[]> => {
+        const { data, error } = await supabase.from(table).select(column).eq('user_id', userId);
+        if (error) throw error;
+        return ((data ?? []) as unknown as Record<string, string>[]).map((row) => row[column]);
+      };
+      const [questionVotes, questionReports, answerVotes, answerReports] = await Promise.all([
+        own('question_votes', 'question_id'),
+        own('question_reports', 'question_id'),
+        own('answer_votes', 'answer_id'),
+        own('answer_reports', 'answer_id'),
+      ]);
+      return Response.json(
+        { data: { questionVotes, questionReports, answerVotes, answerReports } },
+        { headers: corsHeaders },
+      );
+    }
+
+    // This student's own reviews of a teacher that are still being checked.
+    if (action === 'myPendingReviews') {
+      const { data, error } = await supabase
+        .from('reviews')
+        .select(
+          'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, courses(id, code, name)',
+        )
+        .eq('teacher_id', payload.teacherId)
+        .eq('user_id', userId)
+        .eq('approved', false)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return Response.json({ data: data ?? [] }, { headers: corsHeaders });
+    }
+
     if (action === 'submitQuestion') {
       const title = sanitizeText(payload.title);
       const body = sanitizeText(payload.body);

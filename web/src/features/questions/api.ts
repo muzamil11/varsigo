@@ -1,5 +1,5 @@
 import { formatDate } from '@/lib/format';
-import { fetchPublicAuthors } from '@/lib/authors';
+import { fetchMyActivity, fetchPublicAuthors } from '@/lib/authors';
 import { isNotFoundError } from '@/lib/errors';
 import { sanitizeText } from '@/lib/sanitize';
 import { supabase, toFriendlyError } from '@/lib/supabase';
@@ -75,33 +75,23 @@ export async function fetchQuestions(
     if (filters.teacherId) query = query.eq('teacher_id', filters.teacherId);
     if (filters.paperId) query = query.eq('paper_id', filters.paperId);
 
-    const authorFilters = [{ column: 'status', value: 'active' }];
-    if (filters.teacherId) authorFilters.push({ column: 'teacher_id', value: filters.teacherId });
-    if (filters.paperId) authorFilters.push({ column: 'paper_id', value: filters.paperId });
-
-    const [{ data, error }, authors] = await Promise.all([
+    const [{ data, error }, mine] = await Promise.all([
       query,
-      fetchPublicAuthors('questions', authorFilters),
+      userId ? fetchMyActivity() : null,
     ]);
     if (error) throw error;
-    const questions = ((data ?? []) as unknown as RawQuestionRow[]).map((row) =>
-      mapQuestion(row, authors),
+    const rows = (data ?? []) as unknown as RawQuestionRow[];
+    const authors = await fetchPublicAuthors(
+      'questions',
+      rows.map((row) => row.id),
     );
-    if (!userId || questions.length === 0) return questions;
-
-    const [votes, reports] = await Promise.all([
-      supabase.from('question_votes').select('question_id').eq('user_id', userId),
-      supabase.from('question_reports').select('question_id').eq('user_id', userId),
-    ]);
-    if (votes.error) throw votes.error;
-    if (reports.error) throw reports.error;
-    const voted = new Set((votes.data ?? []).map((row) => (row as { question_id: string }).question_id));
-    const reported = new Set((reports.data ?? []).map((row) => (row as { question_id: string }).question_id));
+    const questions = rows.map((row) => mapQuestion(row, authors));
+    if (!mine) return questions;
 
     return questions.map((question) => ({
       ...question,
-      votedByMe: voted.has(question.id),
-      reportedByMe: reported.has(question.id),
+      votedByMe: mine.questionVotes.has(question.id),
+      reportedByMe: mine.questionReports.has(question.id),
     }));
   } catch (error) {
     throw new Error(toFriendlyError(error));
@@ -125,22 +115,26 @@ export async function fetchQuestionById(
       throw questionError;
     }
 
-    const [{ data: answerData, error: answerError }, questionAuthors, answerAuthors] =
-      await Promise.all([
-        supabase
-          .from('answers')
-          .select(ANSWER_COLUMNS)
-          .eq('question_id', id)
-          .eq('status', 'active')
-          .order('upvote_count', { ascending: false })
-          .order('created_at', { ascending: true }),
-        fetchPublicAuthors('questions', [{ column: 'id', value: id }]),
-        fetchPublicAuthors('answers', [{ column: 'question_id', value: id }]),
-      ]);
+    const [{ data: answerData, error: answerError }, questionAuthors, mine] = await Promise.all([
+      supabase
+        .from('answers')
+        .select(ANSWER_COLUMNS)
+        .eq('question_id', id)
+        .eq('status', 'active')
+        .order('upvote_count', { ascending: false })
+        .order('created_at', { ascending: true }),
+      fetchPublicAuthors('questions', [id]),
+      userId ? fetchMyActivity() : null,
+    ]);
     if (answerError) throw answerError;
+    const answerRows = (answerData ?? []) as unknown as RawAnswerRow[];
+    const answerAuthors = await fetchPublicAuthors(
+      'answers',
+      answerRows.map((answer) => answer.id),
+    );
 
-    let question = mapQuestion(questionData as unknown as RawQuestionRow, questionAuthors);
-    const answers: AnswerItem[] = ((answerData ?? []) as unknown as RawAnswerRow[]).map((answer) => ({
+    const question = mapQuestion(questionData as unknown as RawQuestionRow, questionAuthors);
+    const answers: AnswerItem[] = answerRows.map((answer) => ({
       id: answer.id,
       body: answer.body,
       author: answerAuthors.get(answer.id) ?? ANONYMOUS,
@@ -151,41 +145,16 @@ export async function fetchQuestionById(
       createdAt: formatDate(answer.created_at),
     }));
 
-    if (!userId) return { ...question, answers };
-
-    const answerIds = answers.map((answer) => answer.id);
-    const [questionVotes, questionReports, answerVotes, answerReports] = await Promise.all([
-      supabase.from('question_votes').select('question_id').eq('user_id', userId).eq('question_id', id),
-      supabase.from('question_reports').select('question_id').eq('user_id', userId).eq('question_id', id),
-      answerIds.length
-        ? supabase.from('answer_votes').select('answer_id').eq('user_id', userId).in('answer_id', answerIds)
-        : Promise.resolve({ data: [], error: null }),
-      answerIds.length
-        ? supabase.from('answer_reports').select('answer_id').eq('user_id', userId).in('answer_id', answerIds)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
-    for (const result of [questionVotes, questionReports, answerVotes, answerReports]) {
-      if (result.error) throw result.error;
-    }
-
-    question = {
-      ...question,
-      votedByMe: Boolean(questionVotes.data?.length),
-      reportedByMe: Boolean(questionReports.data?.length),
-    };
-    const votedAnswers = new Set(
-      ((answerVotes.data ?? []) as { answer_id: string }[]).map((row) => row.answer_id),
-    );
-    const reportedAnswers = new Set(
-      ((answerReports.data ?? []) as { answer_id: string }[]).map((row) => row.answer_id),
-    );
+    if (!mine) return { ...question, answers };
 
     return {
       ...question,
+      votedByMe: mine.questionVotes.has(id),
+      reportedByMe: mine.questionReports.has(id),
       answers: answers.map((answer) => ({
         ...answer,
-        votedByMe: votedAnswers.has(answer.id),
-        reportedByMe: reportedAnswers.has(answer.id),
+        votedByMe: mine.answerVotes.has(answer.id),
+        reportedByMe: mine.answerReports.has(answer.id),
       })),
     };
   } catch (error) {

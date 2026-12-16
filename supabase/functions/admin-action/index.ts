@@ -120,6 +120,40 @@ Deno.serve(async (req) => {
     let error: { message: string } | null = null;
 
     switch (action) {
+      // Who sent the items waiting for a decision. Anonymous reviews are left
+      // out, so they stay anonymous in the admin panel too.
+      case 'listSubmitters': {
+        const queries: Record<string, () => PromiseLike<{ data: unknown; error: unknown }>> = {
+          reviews: () =>
+            supabase
+              .from('reviews')
+              .select('id, users(name, email)')
+              .eq('is_anonymous', false)
+              .or('approved.eq.false,reported.eq.true'),
+          teacher_suggestions: () =>
+            supabase.from('teacher_suggestions').select('id, users(name, email)').eq('approved', false),
+          important_links: () =>
+            supabase.from('important_links').select('id, users(name, email)').eq('approved', false),
+        };
+        const query = Object.hasOwn(queries, payload.table) ? queries[payload.table] : null;
+        if (!query) throw new Error('Unknown list.');
+        const { data, error: listError } = await query();
+        if (listError) throw listError;
+        const rows = (data ?? []) as {
+          id: string;
+          users: { name: string | null; email: string | null } | null;
+        }[];
+        return Response.json(
+          {
+            data: rows.map((row) => ({
+              id: row.id,
+              name: row.users?.name ?? null,
+              email: row.users?.email ?? null,
+            })),
+          },
+          { headers: corsHeaders },
+        );
+      }
       case 'approveReview':
         ({ error } = await supabase
           .from('reviews')

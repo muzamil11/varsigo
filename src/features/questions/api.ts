@@ -1,4 +1,4 @@
-import { isAdminEmail } from '@/lib/admin';
+import { fetchMyActivity, fetchPublicAuthors } from '@/lib/authors';
 import { sanitizeText } from '@/lib/sanitize';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
@@ -6,8 +6,8 @@ import { analyzeReviewQuality } from '@/features/teachers/quality';
 import type { AnswerItem, QuestionDetail, QuestionListItem } from './data';
 
 const QUESTION_COLUMNS =
-  'id, title, body, is_anonymous, upvote_count, answer_count, accepted_answer_id, created_at, teacher_id, paper_id, departments(name), users(name, email), teachers(name), uploads(title)';
-const ANSWER_COLUMNS = 'id, body, is_anonymous, upvote_count, created_at, users(name, email)';
+  'id, title, body, is_anonymous, upvote_count, answer_count, accepted_answer_id, created_at, teacher_id, paper_id, departments(name), teachers(name), uploads(title)';
+const ANSWER_COLUMNS = 'id, body, is_anonymous, upvote_count, created_at';
 
 interface RawQuestionRow {
   id: string;
@@ -21,7 +21,6 @@ interface RawQuestionRow {
   teacher_id: string | null;
   paper_id: string | null;
   departments: { name: string } | null;
-  users: { name: string | null; email: string | null } | null;
   teachers: { name: string } | null;
   uploads: { title: string } | null;
 }
@@ -32,7 +31,6 @@ interface RawAnswerRow {
   is_anonymous: boolean;
   upvote_count: number | null;
   created_at: string;
-  users: { name: string | null; email: string | null } | null;
 }
 
 function formatDate(iso: string): string {
@@ -43,25 +41,15 @@ function formatDate(iso: string): string {
   });
 }
 
-function questionAuthor(row: Pick<RawQuestionRow, 'is_anonymous' | 'users'>): string {
-  if (row.is_anonymous) return 'Anonymous Student';
-  if (isAdminEmail(row.users?.email)) return 'Admin';
-  return row.users?.name || 'Student';
-}
+const ANONYMOUS = 'Anonymous Student';
 
-function answerAuthor(row: Pick<RawAnswerRow, 'is_anonymous' | 'users'>): string {
-  if (row.is_anonymous) return 'Anonymous Student';
-  if (isAdminEmail(row.users?.email)) return 'Admin';
-  return row.users?.name || 'Student';
-}
-
-function mapQuestion(row: RawQuestionRow): QuestionListItem {
+function mapQuestion(row: RawQuestionRow, authors: Map<string, string>): QuestionListItem {
   return {
     id: row.id,
     title: row.title,
     body: row.body,
     department: row.departments?.name ?? null,
-    author: questionAuthor(row),
+    author: authors.get(row.id) ?? ANONYMOUS,
     upvoteCount: row.upvote_count ?? 0,
     votedByMe: false,
     reportedByMe: false,
@@ -93,25 +81,20 @@ export async function fetchQuestions(
     if (filters.teacherId) query = query.eq('teacher_id', filters.teacherId);
     if (filters.paperId) query = query.eq('paper_id', filters.paperId);
 
-    const { data, error } = await query;
+    const [{ data, error }, mine] = await Promise.all([query, userId ? fetchMyActivity() : null]);
     if (error) throw error;
-    const questions = ((data ?? []) as unknown as RawQuestionRow[]).map(mapQuestion);
-    if (!userId || questions.length === 0) return questions;
-
-    const ids = questions.map((question) => question.id);
-    const [votes, reports] = await Promise.all([
-      supabase.from('question_votes').select('question_id').eq('user_id', userId).in('question_id', ids),
-      supabase.from('question_reports').select('question_id').eq('user_id', userId).in('question_id', ids),
-    ]);
-    if (votes.error) throw votes.error;
-    if (reports.error) throw reports.error;
-    const voted = new Set((votes.data ?? []).map((row) => (row as { question_id: string }).question_id));
-    const reported = new Set((reports.data ?? []).map((row) => (row as { question_id: string }).question_id));
+    const rows = (data ?? []) as unknown as RawQuestionRow[];
+    const authors = await fetchPublicAuthors(
+      'questions',
+      rows.map((row) => row.id),
+    );
+    const questions = rows.map((row) => mapQuestion(row, authors));
+    if (!mine) return questions;
 
     return questions.map((question) => ({
       ...question,
-      votedByMe: voted.has(question.id),
-      reportedByMe: reported.has(question.id),
+      votedByMe: mine.questionVotes.has(question.id),
+      reportedByMe: mine.questionReports.has(question.id),
     }));
   } catch (error) {
     throw new Error(toFriendlyError(error));
@@ -137,11 +120,21 @@ export async function fetchQuestionById(id: string, userId?: string): Promise<Qu
       .order('created_at', { ascending: true });
     if (answerError) throw answerError;
 
-    let question = mapQuestion(questionData as unknown as RawQuestionRow);
-    const answers: AnswerItem[] = ((answerData ?? []) as unknown as RawAnswerRow[]).map((answer) => ({
+    const answerRows = (answerData ?? []) as unknown as RawAnswerRow[];
+    const [questionAuthors, answerAuthors, mine] = await Promise.all([
+      fetchPublicAuthors('questions', [id]),
+      fetchPublicAuthors(
+        'answers',
+        answerRows.map((answer) => answer.id),
+      ),
+      userId ? fetchMyActivity() : null,
+    ]);
+
+    const question = mapQuestion(questionData as unknown as RawQuestionRow, questionAuthors);
+    const answers: AnswerItem[] = answerRows.map((answer) => ({
       id: answer.id,
       body: answer.body,
-      author: answerAuthor(answer),
+      author: answerAuthors.get(answer.id) ?? ANONYMOUS,
       upvoteCount: answer.upvote_count ?? 0,
       votedByMe: false,
       reportedByMe: false,
@@ -149,41 +142,16 @@ export async function fetchQuestionById(id: string, userId?: string): Promise<Qu
       createdAt: formatDate(answer.created_at),
     }));
 
-    if (!userId) return { ...question, answers };
-
-    const answerIds = answers.map((answer) => answer.id);
-    const [questionVotes, questionReports, answerVotes, answerReports] = await Promise.all([
-      supabase.from('question_votes').select('question_id').eq('user_id', userId).eq('question_id', id),
-      supabase.from('question_reports').select('question_id').eq('user_id', userId).eq('question_id', id),
-      answerIds.length
-        ? supabase.from('answer_votes').select('answer_id').eq('user_id', userId).in('answer_id', answerIds)
-        : Promise.resolve({ data: [], error: null }),
-      answerIds.length
-        ? supabase.from('answer_reports').select('answer_id').eq('user_id', userId).in('answer_id', answerIds)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
-    for (const result of [questionVotes, questionReports, answerVotes, answerReports]) {
-      if (result.error) throw result.error;
-    }
-
-    question = {
-      ...question,
-      votedByMe: Boolean(questionVotes.data?.length),
-      reportedByMe: Boolean(questionReports.data?.length),
-    };
-    const votedAnswers = new Set(
-      ((answerVotes.data ?? []) as { answer_id: string }[]).map((row) => row.answer_id),
-    );
-    const reportedAnswers = new Set(
-      ((answerReports.data ?? []) as { answer_id: string }[]).map((row) => row.answer_id),
-    );
+    if (!mine) return { ...question, answers };
 
     return {
       ...question,
+      votedByMe: mine.questionVotes.has(id),
+      reportedByMe: mine.questionReports.has(id),
       answers: answers.map((answer) => ({
         ...answer,
-        votedByMe: votedAnswers.has(answer.id),
-        reportedByMe: reportedAnswers.has(answer.id),
+        votedByMe: mine.answerVotes.has(answer.id),
+        reportedByMe: mine.answerReports.has(answer.id),
       })),
     };
   } catch (error) {

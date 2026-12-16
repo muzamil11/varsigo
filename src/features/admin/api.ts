@@ -1,5 +1,6 @@
 import { isAdminEmail } from '@/lib/admin';
 import { callAdminFunction, isAdminFunctionConfigured } from '@/lib/adminFunction';
+import { fetchSubmitters } from '@/lib/authors';
 import { sanitizeText } from '@/lib/sanitize';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import type { PaperKind } from '@/features/papers/data';
@@ -54,7 +55,6 @@ interface RawPendingReviewRow {
   created_at: string;
   teachers: { name: string } | null;
   courses: { code: string | null; name: string } | null;
-  users: { email: string } | null;
 }
 
 function formatAdminCourse(course: { code: string | null; name: string }): string {
@@ -64,10 +64,11 @@ function formatAdminCourse(course: { code: string | null; name: string }): strin
 export async function fetchPendingReviews(adminEmail: string): Promise<AdminReview[]> {
   assertAdmin(adminEmail);
   try {
+    const submitters = await fetchSubmitters('reviews');
     const primary = await supabase
       .from('reviews')
       .select(
-        'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, quality_flags, moderation_priority, reported, is_anonymous, created_at, teachers(name), courses(code, name), users(email)',
+        'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, quality_flags, moderation_priority, reported, is_anonymous, created_at, teachers(name), courses(code, name)',
       )
       .eq('approved', false)
       .order('reported', { ascending: false })
@@ -79,7 +80,7 @@ export async function fetchPendingReviews(adminEmail: string): Promise<AdminRevi
       const fallback = await supabase
         .from('reviews')
         .select(
-          'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, teachers(name), users(email)',
+          'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, teachers(name)',
         )
         .eq('approved', false)
         .order('created_at', { ascending: false });
@@ -100,7 +101,7 @@ export async function fetchPendingReviews(adminEmail: string): Promise<AdminRevi
       qualityFlags: r.quality_flags ?? [],
       moderationPriority: r.moderation_priority ?? 0,
       reported: Boolean(r.reported),
-      submittedBy: r.is_anonymous ? 'Anonymous' : (r.users?.email ?? 'Anonymous'),
+      submittedBy: r.is_anonymous ? 'Anonymous' : (submitters.get(r.id)?.email ?? 'Unknown'),
       createdAt: formatDate(r.created_at),
     }));
   } catch (error) {
@@ -784,17 +785,19 @@ interface RawSuggestionRow {
   department_id: string | null;
   created_at: string;
   departments: { name: string } | null;
-  users: { email: string } | null;
 }
 
 export async function fetchPendingTeacherSuggestions(adminEmail: string): Promise<TeacherSuggestion[]> {
   assertAdmin(adminEmail);
   try {
-    const { data, error } = await supabase
-      .from('teacher_suggestions')
-      .select('id, name, department_id, created_at, departments(name), users(email)')
-      .eq('approved', false)
-      .order('created_at', { ascending: false });
+    const [{ data, error }, submitters] = await Promise.all([
+      supabase
+        .from('teacher_suggestions')
+        .select('id, name, department_id, created_at, departments(name)')
+        .eq('approved', false)
+        .order('created_at', { ascending: false }),
+      fetchSubmitters('teacher_suggestions'),
+    ]);
     if (error) throw error;
 
     return ((data ?? []) as unknown as RawSuggestionRow[]).map((s) => ({
@@ -802,7 +805,7 @@ export async function fetchPendingTeacherSuggestions(adminEmail: string): Promis
       name: s.name,
       departmentId: s.department_id,
       departmentName: s.departments?.name ?? null,
-      suggestedBy: s.users?.email ?? 'Unknown',
+      suggestedBy: submitters.get(s.id)?.email ?? 'Unknown',
       createdAt: formatDate(s.created_at),
     }));
   } catch (error) {

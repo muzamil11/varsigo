@@ -1,5 +1,5 @@
 import { formatDate } from '@/lib/format';
-import { uploaderLabel } from '@/lib/authors';
+import { fetchPublicAuthors } from '@/lib/authors';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
 import { sanitizeText } from '@/lib/sanitize';
 import { PAPERS_BUCKET, supabase, toFriendlyError } from '@/lib/supabase';
@@ -17,8 +17,6 @@ interface RawUploadRow {
   created_at: string;
   folder_id: string | null;
   departments: { name: string } | null;
-  user_id: string | null;
-  users: { name: string | null } | null;
   paper_folders: { name: string } | null;
 }
 
@@ -50,7 +48,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
     let query = supabase
       .from('uploads')
       .select(
-        'id, title, subject, year, type, file_url, file_urls, created_at, folder_id, departments(name), user_id, users(name), paper_folders(name)',
+        'id, title, subject, year, type, file_url, file_urls, created_at, folder_id, departments(name), paper_folders(name)',
       )
       .eq('approved', true)
       .order('created_at', { ascending: false });
@@ -64,7 +62,13 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
     if (error) throw error;
 
     const rows = (data ?? []) as unknown as RawUploadRow[];
-    const [questionCounts, uploader] = await Promise.all([fetchQuestionCounts(), uploaderLabel()]);
+    const [questionCounts, authors] = await Promise.all([
+      fetchQuestionCounts(),
+      fetchPublicAuthors(
+        'uploads',
+        rows.map((u) => u.id),
+      ),
+    ]);
 
     return rows.map((u) => ({
       id: u.id,
@@ -75,7 +79,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
       kind: u.type,
       fileUrl: u.file_url,
       fileUrls: u.file_urls?.length ? u.file_urls : [u.file_url],
-      uploaderName: uploader(u.user_id, u.users?.name),
+      uploaderName: authors.get(u.id) ?? 'NED student',
       createdAt: formatDate(u.created_at),
       questionCount: questionCounts.get(u.id) ?? 0,
       folderId: u.folder_id,

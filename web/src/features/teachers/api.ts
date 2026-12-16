@@ -141,33 +141,28 @@ async function fetchCourseMapForTeachers(
   return coursesByTeacher;
 }
 
-async function fetchReviewRows(
-  teacherId: string,
-  filters: { approved: boolean; userId?: string },
-): Promise<RawReviewDetailRow[]> {
-  let query = supabase
+async function fetchReviewRows(teacherId: string): Promise<RawReviewDetailRow[]> {
+  const query = supabase
     .from('reviews')
     .select(
       'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, courses(id, code, name)',
     )
     .eq('teacher_id', teacherId)
-    .eq('approved', filters.approved)
+    .eq('approved', true)
     .order('created_at', { ascending: false });
-  if (filters.userId) query = query.eq('user_id', filters.userId);
 
   const { data, error } = await query;
   if (!error) return (data ?? []) as unknown as RawReviewDetailRow[];
   if (!isMissingSchemaError(error)) throw error;
 
-  let fallbackQuery = supabase
+  const fallbackQuery = supabase
     .from('reviews')
     .select(
       'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at',
     )
     .eq('teacher_id', teacherId)
-    .eq('approved', filters.approved)
+    .eq('approved', true)
     .order('created_at', { ascending: false });
-  if (filters.userId) fallbackQuery = fallbackQuery.eq('user_id', filters.userId);
 
   const { data: fallbackData, error: fallbackError } = await fallbackQuery;
   if (fallbackError) throw fallbackError;
@@ -175,6 +170,12 @@ async function fetchReviewRows(
     ...review,
     courses: null,
   }));
+}
+
+/** The student's own reviews that are still being checked. Extra detail only,
+ *  so a failure never hides the teacher. */
+async function fetchMyPendingReviews(teacherId: string): Promise<RawReviewDetailRow[]> {
+  return callCommunityFunction<RawReviewDetailRow[]>('myPendingReviews', { teacherId }).catch(() => []);
 }
 
 function toTeacherReview(r: RawReviewDetailRow, authors: Map<string, string>): TeacherReview {
@@ -381,13 +382,19 @@ export async function fetchTeacherById(id: string, currentUserId?: string): Prom
     const teacher = teacherRow as unknown as RawTeacherRow;
     const coursesByTeacher = await fetchCourseMapForTeachers([id]);
 
-    const [authors, rawReviews, rawMyPending] = await Promise.all([
-      fetchPublicAuthors('reviews', [{ column: 'teacher_id', value: id }]),
-      fetchReviewRows(id, { approved: true }),
-      currentUserId ? fetchReviewRows(id, { approved: false, userId: currentUserId }) : Promise.resolve([]),
+    const [rawReviews, rawMyPending] = await Promise.all([
+      fetchReviewRows(id),
+      currentUserId ? fetchMyPendingReviews(id) : Promise.resolve([]),
     ]);
+    const authors = await fetchPublicAuthors(
+      'reviews',
+      rawReviews.map((r) => r.id),
+    );
     const reviews = rawReviews.map((r) => toTeacherReview(r, authors));
-    const myPendingReviews = rawMyPending.map((r) => toTeacherReview(r, authors));
+    const myPendingReviews = rawMyPending.map((r) => ({
+      ...toTeacherReview(r, authors),
+      author: r.is_anonymous ? 'Anonymous student' : 'You',
+    }));
 
     return {
       id: teacher.id,

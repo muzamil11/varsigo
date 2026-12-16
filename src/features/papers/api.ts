@@ -1,7 +1,7 @@
 import { decode as decodeBase64 } from 'base64-arraybuffer';
 import * as FileSystem from 'expo-file-system/legacy';
 
-import { isAdminEmail } from '@/lib/admin';
+import { fetchPublicAuthors } from '@/lib/authors';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
 import { sanitizeText } from '@/lib/sanitize';
 import { PAPERS_BUCKET, supabase, toFriendlyError } from '@/lib/supabase';
@@ -19,7 +19,6 @@ interface RawUploadRow {
   created_at: string;
   folder_id: string | null;
   departments: { name: string } | null;
-  users: { name: string | null; email: string | null } | null;
   paper_folders: { name: string } | null;
 }
 
@@ -59,7 +58,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
     let query = supabase
       .from('uploads')
       .select(
-        'id, title, subject, year, type, file_url, file_urls, created_at, folder_id, departments(name), users(name, email), paper_folders(name)',
+        'id, title, subject, year, type, file_url, file_urls, created_at, folder_id, departments(name), paper_folders(name)',
       )
       .eq('approved', true)
       .order('created_at', { ascending: false });
@@ -73,7 +72,11 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
     if (error) throw error;
 
     const rows = (data ?? []) as unknown as RawUploadRow[];
-    const questionCounts = await fetchQuestionCountsByPaper(rows.map((u) => u.id));
+    const ids = rows.map((u) => u.id);
+    const [questionCounts, authors] = await Promise.all([
+      fetchQuestionCountsByPaper(ids),
+      fetchPublicAuthors('uploads', ids),
+    ]);
 
     return rows.map((u) => ({
       id: u.id,
@@ -84,7 +87,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
       kind: u.type,
       fileUrl: u.file_url,
       fileUrls: u.file_urls?.length ? u.file_urls : [u.file_url],
-      uploaderName: isAdminEmail(u.users?.email) ? 'Admin' : (u.users?.name ?? 'Anonymous'),
+      uploaderName: authors.get(u.id) ?? 'Anonymous',
       createdAt: formatDate(u.created_at),
       questionCount: questionCounts.get(u.id) ?? 0,
       folderId: u.folder_id,

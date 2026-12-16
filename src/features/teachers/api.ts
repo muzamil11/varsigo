@@ -1,4 +1,4 @@
-import { isAdminEmail } from '@/lib/admin';
+import { fetchPublicAuthors } from '@/lib/authors';
 import { sanitizeText } from '@/lib/sanitize';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
 import {
@@ -47,7 +47,6 @@ interface RawReviewDetailRow {
   comment: string | null;
   is_anonymous: boolean;
   created_at: string;
-  users: { name: string | null; email: string | null } | null;
   courses: { id: string; code: string | null; name: string } | null;
 }
 
@@ -136,33 +135,28 @@ async function fetchCourseMapForTeachers(
   return coursesByTeacher;
 }
 
-async function fetchReviewRows(
-  teacherId: string,
-  filters: { approved: boolean; userId?: string },
-): Promise<RawReviewDetailRow[]> {
-  let query = supabase
+async function fetchReviewRows(teacherId: string): Promise<RawReviewDetailRow[]> {
+  const query = supabase
     .from('reviews')
     .select(
-      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, users(name, email), courses(id, code, name)',
+      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, courses(id, code, name)',
     )
     .eq('teacher_id', teacherId)
-    .eq('approved', filters.approved)
+    .eq('approved', true)
     .order('created_at', { ascending: false });
-  if (filters.userId) query = query.eq('user_id', filters.userId);
 
   const { data, error } = await query;
   if (!error) return (data ?? []) as unknown as RawReviewDetailRow[];
   if (!isMissingSchemaError(error)) throw error;
 
-  let fallbackQuery = supabase
+  const fallbackQuery = supabase
     .from('reviews')
     .select(
-      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, users(name, email)',
+      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at',
     )
     .eq('teacher_id', teacherId)
-    .eq('approved', filters.approved)
+    .eq('approved', true)
     .order('created_at', { ascending: false });
-  if (filters.userId) fallbackQuery = fallbackQuery.eq('user_id', filters.userId);
 
   const { data: fallbackData, error: fallbackError } = await fallbackQuery;
   if (fallbackError) throw fallbackError;
@@ -172,14 +166,16 @@ async function fetchReviewRows(
   }));
 }
 
-function toTeacherReview(r: RawReviewDetailRow): TeacherReview {
+/** The student's own reviews that are still being checked. Extra detail only,
+ *  so a failure never hides the teacher. */
+async function fetchMyPendingReviews(teacherId: string): Promise<RawReviewDetailRow[]> {
+  return callCommunityFunction<RawReviewDetailRow[]>('myPendingReviews', { teacherId }).catch(() => []);
+}
+
+function toTeacherReview(r: RawReviewDetailRow, authors: Map<string, string>): TeacherReview {
   return {
     id: r.id,
-    author: r.is_anonymous
-      ? 'Anonymous Student'
-      : isAdminEmail(r.users?.email)
-        ? 'Admin'
-        : r.users?.name || 'Anonymous Student',
+    author: authors.get(r.id) ?? 'Anonymous Student',
     course: r.courses,
     comment: r.comment,
     teaching: r.teaching_score,
@@ -285,11 +281,18 @@ export async function fetchTeacherById(id: string, currentUserId?: string): Prom
     const coursesByTeacher = await fetchCourseMapForTeachers([id]);
 
     const [rawReviews, rawMyPending] = await Promise.all([
-      fetchReviewRows(id, { approved: true }),
-      currentUserId ? fetchReviewRows(id, { approved: false, userId: currentUserId }) : Promise.resolve([]),
+      fetchReviewRows(id),
+      currentUserId ? fetchMyPendingReviews(id) : Promise.resolve([]),
     ]);
-    const reviews = rawReviews.map(toTeacherReview);
-    const myPendingReviews = rawMyPending.map(toTeacherReview);
+    const authors = await fetchPublicAuthors(
+      'reviews',
+      rawReviews.map((r) => r.id),
+    );
+    const reviews = rawReviews.map((r) => toTeacherReview(r, authors));
+    const myPendingReviews = rawMyPending.map((r) => ({
+      ...toTeacherReview(r, authors),
+      author: r.is_anonymous ? 'Anonymous Student' : 'You',
+    }));
 
     return {
       id: teacher.id,
@@ -335,7 +338,6 @@ interface RawRecentReviewRow {
   is_anonymous: boolean;
   created_at: string;
   teachers: { name: string } | null;
-  users: { name: string | null; email: string | null } | null;
 }
 
 /** Most recent approved reviews with real comment text, across every
@@ -346,7 +348,7 @@ export async function fetchRecentReviews(limit = 3): Promise<RecentReview[]> {
     const { data, error } = await supabase
       .from('reviews')
       .select(
-        'id, teacher_id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, teachers(name), users(name, email)',
+        'id, teacher_id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, teachers(name)',
       )
       .eq('approved', true)
       .not('comment', 'is', null)
@@ -354,15 +356,16 @@ export async function fetchRecentReviews(limit = 3): Promise<RecentReview[]> {
       .limit(limit);
     if (error) throw error;
 
-    return ((data ?? []) as unknown as RawRecentReviewRow[])
+    const rows = (data ?? []) as unknown as RawRecentReviewRow[];
+    const authors = await fetchPublicAuthors(
+      'reviews',
+      rows.map((r) => r.id),
+    );
+    return rows
       .filter((r) => (r.comment ?? '').trim().length > 0)
       .map((r) => ({
         id: r.id,
-        author: r.is_anonymous
-          ? 'Anonymous Student'
-          : isAdminEmail(r.users?.email)
-            ? 'Admin'
-            : r.users?.name || 'Anonymous Student',
+        author: authors.get(r.id) ?? 'Anonymous Student',
         teacherId: r.teacher_id,
         teacherName: r.teachers?.name ?? 'A teacher',
         comment: (r.comment ?? '').trim(),
