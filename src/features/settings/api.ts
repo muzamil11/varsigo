@@ -1,4 +1,5 @@
 import { isAdminEmail } from '@/lib/admin';
+import { callAdminFunction, isAdminFunctionConfigured } from '@/lib/adminFunction';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import type { ModerationSettings } from './data';
 
@@ -70,6 +71,10 @@ export async function updateModerationSettings(
     dbPatch.important_links_require_approval = patch.importantLinksRequireApproval;
   }
   try {
+    if (isAdminFunctionConfigured()) {
+      await callAdminFunction<void>('updateModerationSettings', { settings: dbPatch });
+      return;
+    }
     const { error } = await supabase.from('moderation_settings').update(dbPatch).eq('id', true);
     if (error) throw error;
   } catch (error) {

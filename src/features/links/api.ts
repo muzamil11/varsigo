@@ -1,4 +1,6 @@
 import { isAdminEmail } from '@/lib/admin';
+import { callAdminFunction, isAdminFunctionConfigured } from '@/lib/adminFunction';
+import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
 import { sanitizeText } from '@/lib/sanitize';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import { fetchModerationSettings } from '@/features/settings/api';
@@ -93,6 +95,15 @@ export async function addImportantLink(input: AddImportantLinkInput): Promise<vo
   const url = input.url.trim();
   assertValidUrl(url);
   try {
+    if (isAdminFunctionConfigured()) {
+      await callAdminFunction<void>('addLink', {
+        title: input.title,
+        subtitle: input.subtitle ?? null,
+        url,
+        folderId: input.folderId ?? null,
+      });
+      return;
+    }
     const { error } = await supabase.from('important_links').insert({
       title: sanitizeText(input.title),
       subtitle: input.subtitle?.trim() ? sanitizeText(input.subtitle) : null,
@@ -123,6 +134,15 @@ export async function suggestImportantLink(input: SuggestImportantLinkInput): Pr
   const url = input.url.trim();
   assertValidUrl(url);
   try {
+    if (isCommunityFunctionConfigured()) {
+      await callCommunityFunction<{ published: boolean }>('submitLink', {
+        title: input.title,
+        subtitle: input.subtitle ?? null,
+        url,
+        folderId: input.folderId ?? null,
+      });
+      return;
+    }
     const { importantLinksRequireApproval } = await fetchModerationSettings();
     const { error } = await supabase.from('important_links').insert({
       title: sanitizeText(input.title),
@@ -178,6 +198,10 @@ export async function fetchPendingImportantLinks(adminEmail: string): Promise<Pe
 export async function approveImportantLink(adminEmail: string, linkId: string): Promise<void> {
   assertAdmin(adminEmail);
   try {
+    if (isAdminFunctionConfigured()) {
+      await callAdminFunction<void>('approveLink', { linkId });
+      return;
+    }
     const { error } = await supabase
       .from('important_links')
       .update({ approved: true })
@@ -198,6 +222,10 @@ export async function updateImportantLinkFolder(
 ): Promise<void> {
   assertAdmin(adminEmail);
   try {
+    if (isAdminFunctionConfigured()) {
+      await callAdminFunction<void>('setLinkFolder', { linkId, folderId });
+      return;
+    }
     const { error } = await supabase
       .from('important_links')
       .update({ folder_id: folderId })
@@ -213,6 +241,10 @@ export async function updateImportantLinkFolder(
 export async function deleteImportantLink(adminEmail: string, linkId: string): Promise<void> {
   assertAdmin(adminEmail);
   try {
+    if (isAdminFunctionConfigured()) {
+      await callAdminFunction<void>('deleteLink', { linkId });
+      return;
+    }
     const { error } = await supabase.from('important_links').delete().eq('id', linkId);
     if (error) throw error;
   } catch (error) {
