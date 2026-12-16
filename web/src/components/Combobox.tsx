@@ -1,7 +1,9 @@
 'use client';
 
-import { Check, ChevronDown, Search } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+
+import { INPUT_CLASS } from './Field';
 
 export interface ComboboxOption {
   value: string;
@@ -12,142 +14,214 @@ interface ComboboxProps {
   value: string;
   onChange: (value: string) => void;
   options: ComboboxOption[];
+  /** Names the control when there is no visible <label htmlFor={id}>. */
+  label?: string;
   placeholder?: string;
-  /** Shows a search box inside the panel once there are enough options to
-   *  be worth filtering. Defaults to true; pass false to always hide it. */
-  searchable?: boolean;
-  searchThreshold?: number;
-  /** Trigger button styling — same role className plays on a plain <select>. */
-  className?: string;
-  /** Classes for the wrapping <div> — e.g. `flex-1` inside a flex row. */
   containerClassName?: string;
   disabled?: boolean;
   id?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: boolean;
+  required?: boolean;
 }
 
-/** A fully custom dropdown — not a native <select>. The closed trigger can
- *  be styled all we want, but a native <select>'s open option list is
- *  rendered by the OS and can't be restyled at all; this replaces it with
- *  an app-themed panel (plus an optional search filter for longer lists). */
-export function Combobox({
+const SEARCH_THRESHOLD = 8;
+
+/** Dropdown with type-to-filter. Short lists use a native <select>, which is
+ *  the better control on phones; long ones become a searchable listbox. */
+export function Combobox(props: ComboboxProps) {
+  return props.options.length > SEARCH_THRESHOLD ? (
+    <SearchableSelect {...props} />
+  ) : (
+    <NativeSelect {...props} />
+  );
+}
+
+function NativeSelect({
   value,
   onChange,
   options,
+  label,
+  placeholder,
+  containerClassName,
+  required,
+  ...rest
+}: ComboboxProps) {
+  const known = options.some((o) => o.value === value);
+  return (
+    <div className={`relative ${containerClassName ?? ''}`}>
+      <select
+        {...rest}
+        aria-label={label}
+        aria-required={required}
+        value={known ? value : ''}
+        onChange={(event) => onChange(event.target.value)}
+        className={`${INPUT_CLASS} appearance-none truncate pr-10`}
+      >
+        {!known && (
+          <option value="" disabled>
+            {placeholder ?? 'Select…'}
+          </option>
+        )}
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        size={17}
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted"
+        aria-hidden
+      />
+    </div>
+  );
+}
+
+function SearchableSelect({
+  value,
+  onChange,
+  options,
+  label,
   placeholder = 'Select…',
-  searchable = true,
-  searchThreshold = 6,
-  className,
   containerClassName,
   disabled,
   id,
+  required,
+  ...aria
 }: ComboboxProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const listId = useId();
 
   const selected = options.find((o) => o.value === value);
-  const showSearch = searchable && options.length > searchThreshold;
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((o) => o.label.toLowerCase().includes(q));
+    return q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
   }, [options, query]);
 
+  const openList = () => {
+    if (open || disabled) return;
+    setQuery('');
+    setActive(Math.max(0, options.findIndex((o) => o.value === value)));
+    setOpen(true);
+  };
+  const choose = (option: ComboboxOption | undefined) => {
+    if (!option) return;
+    onChange(option.value);
+    setOpen(false);
+  };
+
   useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
+    if (!open) return undefined;
+    const onPointer = (event: MouseEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
   }, [open]);
 
   useEffect(() => {
-    if (open && showSearch) {
-      searchRef.current?.focus();
-    } else if (!open) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional, resets the filter once the panel is actually gone
-      setQuery('');
+    if (open) listRef.current?.children[active]?.scrollIntoView({ block: 'nearest' });
+  }, [open, active]);
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!open) {
+        openList();
+        return;
+      }
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setActive((i) => Math.min(filtered.length - 1, Math.max(0, i + step)));
+    } else if (event.key === 'Enter' && open) {
+      event.preventDefault();
+      choose(filtered[active]);
+    } else if (event.key === 'Escape' && open) {
+      // Close the list only, not a dialog around it.
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
     }
-  }, [open, showSearch]);
+  };
 
   return (
-    <div ref={containerRef} className={`relative ${containerClassName ?? ''}`}>
-      <button
+    <div
+      ref={containerRef}
+      className={`relative ${containerClassName ?? ''}`}
+      onBlur={(event) => {
+        if (!containerRef.current?.contains(event.relatedTarget as Node)) setOpen(false);
+      }}
+    >
+      <input
+        {...aria}
+        ref={inputRef}
         id={id}
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="listbox"
+        type="text"
+        role="combobox"
+        aria-label={label}
+        aria-required={required}
         aria-expanded={open}
-        className={`flex w-full items-center justify-between gap-2 text-left disabled:cursor-not-allowed disabled:opacity-50 ${className ?? ''}`}
-      >
-        <span
-          className={`truncate ${selected ? '' : 'text-muted dark:text-muted-dark'}`}
-        >
-          {selected?.label ?? placeholder}
-        </span>
-        <ChevronDown
-          size={16}
-          className={`shrink-0 text-muted transition-transform duration-150 dark:text-muted-dark ${open ? 'rotate-180' : ''}`}
-        />
-      </button>
-
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={open && filtered[active] ? `${listId}-${active}` : undefined}
+        autoComplete="off"
+        disabled={disabled}
+        value={open ? query : (selected?.label ?? '')}
+        placeholder={open ? (selected?.label ?? 'Type to filter…') : placeholder}
+        onFocus={(event) => event.target.select()}
+        onClick={openList}
+        onChange={(event) => {
+          if (!open) setOpen(true);
+          setQuery(event.target.value);
+          setActive(0);
+        }}
+        onKeyDown={onKeyDown}
+        className={`${INPUT_CLASS} truncate pr-10`}
+      />
+      <ChevronDown
+        size={17}
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted"
+        aria-hidden
+      />
       {open && (
-        <div
+        <ul
+          ref={listRef}
+          id={listId}
           role="listbox"
-          className="absolute z-50 mt-2 w-full min-w-[180px] overflow-hidden rounded-xl border border-line bg-card shadow-lg dark:border-line-dark dark:bg-card-dark"
+          aria-label={label ?? placeholder}
+          className="absolute z-50 mt-1 max-h-64 w-full min-w-[12rem] overflow-y-auto rounded-control border border-line bg-card py-1 shadow-xl"
         >
-          {showSearch && (
-            <div className="flex items-center gap-2 border-b border-line px-3 py-2 dark:border-line-dark">
-              <Search size={14} className="shrink-0 text-muted dark:text-muted-dark" />
-              <input
-                ref={searchRef}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search…"
-                className="w-full bg-transparent text-sm text-foreground outline-none dark:text-foreground-dark"
-              />
-            </div>
-          )}
-          <div className="max-h-60 overflow-y-auto py-1">
-            {filtered.length === 0 ? (
-              <p className="px-3 py-2.5 text-sm text-muted dark:text-muted-dark">No matches</p>
-            ) : (
-              filtered.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-selected={option.value === value}
-                  onClick={() => {
-                    onChange(option.value);
-                    setOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors ${
-                    option.value === value
-                      ? 'bg-accent/10 text-accent'
-                      : 'text-foreground hover:bg-line/50 dark:text-foreground-dark dark:hover:bg-line-dark/50'
-                  }`}
-                >
-                  <span className="truncate">{option.label}</span>
-                  {option.value === value && <Check size={14} className="shrink-0" />}
-                </button>
-              ))
-            )}
-          </div>
-        </div>
+          {filtered.map((option, index) => (
+            <li
+              key={option.value}
+              id={`${listId}-${index}`}
+              role="option"
+              aria-selected={option.value === value}
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => choose(option)}
+              className={`flex min-h-10 cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-[0.9375rem] ${
+                index === active ? 'bg-inset' : ''
+              } ${option.value === value ? 'font-semibold text-link' : 'text-foreground'}`}
+            >
+              {option.label}
+              {option.value === value && <Check size={15} className="shrink-0" aria-hidden />}
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && filtered.length === 0 && (
+        <p
+          role="status"
+          className="absolute z-50 mt-1 w-full rounded-control border border-line bg-card px-3 py-2.5 text-sm text-muted shadow-xl"
+        >
+          No matches
+        </p>
       )}
     </div>
   );

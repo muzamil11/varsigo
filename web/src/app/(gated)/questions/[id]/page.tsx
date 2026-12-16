@@ -1,11 +1,26 @@
 'use client';
 
-import { ArrowBigUp, CheckCircle2, Flag } from 'lucide-react';
+import { CheckCircle2, CloudOff, Flag, MessageCircleOff } from 'lucide-react';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { Button, CardSkeletonList, Screen, StateMessage, Switch } from '@/components';
-import type { QuestionDetail } from '@/features/questions/data';
+import {
+  AnonymousToggle,
+  BackLink,
+  Badge,
+  Button,
+  ButtonLink,
+  CardSkeletonList,
+  ConfirmDialog,
+  ErrorNotice,
+  Field,
+  focusFirstError,
+  INPUT_CLASS,
+  PageShell,
+  Screen,
+  StateMessage,
+} from '@/components';
 import {
   fetchQuestionById,
   reportAnswer,
@@ -14,206 +29,296 @@ import {
   toggleAnswerVote,
   toggleQuestionVote,
 } from '@/features/questions/api';
+import { MIN_ANSWER_LENGTH, type QuestionDetail } from '@/features/questions/data';
+import { VoteButton } from '@/features/questions/VoteButton';
 import { trackEvent } from '@/lib/analytics';
+import { messageOf } from '@/lib/errors';
+import { plural } from '@/lib/format';
 import { useAuthStore } from '@/store/authStore';
-import { MessageCircle } from 'lucide-react';
+
+type Target = { kind: 'question' } | { kind: 'answer'; id: string };
 
 export default function QuestionDetailPage() {
-  const params = useParams<{ id: string }>();
-  const questionId = params.id;
-  const user = useAuthStore((s) => s.user);
+  const { id } = useParams<{ id: string }>();
+  const userId = useAuthStore((s) => s.user?.id);
 
-  const [question, setQuestion] = useState<QuestionDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [answerBody, setAnswerBody] = useState('');
-  const [answerAnon, setAnswerAnon] = useState(true);
-  const [posting, setPosting] = useState(false);
-  const [busyActions, setBusyActions] = useState<Set<string>>(new Set());
+  const [question, setQuestion] = useState<QuestionDetail | null | undefined>(undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [voteError, setVoteError] = useState<string | null>(null);
+  const [reporting, setReporting] = useState<Target | null>(null);
 
-  // Shared guard for vote/report buttons below — without it, a double-click
-  // fires the toggle/report call twice before `load()` has refreshed
-  // votedByMe/reportedByMe, producing an extra unintended toggle or a
-  // duplicate report.
-  const runAction = async (key: string, action: () => Promise<unknown>) => {
-    if (busyActions.has(key)) return;
-    setBusyActions((prev) => new Set(prev).add(key));
+  const load = useCallback(async () => {
     try {
-      await action();
-      load();
-    } catch {
-      // best-effort
-    } finally {
-      setBusyActions((prev) => {
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
+      setQuestion(await fetchQuestionById(id, userId));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(messageOf(err));
     }
-  };
-
-  const load = () => {
-    setLoading(true);
-    fetchQuestionById(questionId, user?.id)
-      .then(setQuestion)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
+  }, [id, userId]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [questionId, user?.id]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request resolves
+    void load();
+  }, [load]);
 
-  const handleAnswer = async () => {
-    if (!user || answerBody.trim().length === 0) return;
-    setPosting(true);
-    try {
-      await submitAnswer({ questionId, userId: user.id, body: answerBody, isAnonymous: answerAnon });
-      setAnswerBody('');
-      trackEvent('answer_submitted');
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not post answer.');
-    } finally {
-      setPosting(false);
+  const patch = (changes: Partial<QuestionDetail>) =>
+    setQuestion((current) => (current ? { ...current, ...changes } : current));
+  const patchAnswer = (answerId: string, changes: Partial<QuestionDetail['answers'][number]>) =>
+    setQuestion((current) =>
+      current
+        ? {
+            ...current,
+            answers: current.answers.map((a) => (a.id === answerId ? { ...a, ...changes } : a)),
+          }
+        : current,
+    );
+
+  const report = async () => {
+    if (reporting?.kind === 'question') {
+      await reportQuestion(id);
+      patch({ reportedByMe: true });
+    } else if (reporting) {
+      await reportAnswer(reporting.id);
+      patchAnswer(reporting.id, { reportedByMe: true });
     }
   };
 
-  if (loading) {
+  if (question === null) {
     return (
       <Screen>
-        <div className="mx-auto max-w-2xl px-4 py-6">
-          <CardSkeletonList padded={false} count={2} />
-        </div>
-      </Screen>
-    );
-  }
-
-  if (error || !question) {
-    return (
-      <Screen>
-        <StateMessage icon={MessageCircle} title="Couldn't load question" subtitle={error ?? undefined} />
+        <StateMessage
+          icon={MessageCircleOff}
+          as="h1"
+          title="This question isn’t available"
+          subtitle="It may have been removed."
+        >
+          <ButtonLink href="/questions" label="See all questions" />
+        </StateMessage>
       </Screen>
     );
   }
 
   return (
     <Screen>
-      <div className="mx-auto max-w-2xl px-4 py-6">
-        <div className="rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark">
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={() => runAction('q-vote', () => toggleQuestionVote(questionId))}
-              disabled={busyActions.has('q-vote')}
-              className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl border disabled:opacity-50 ${
-                question.votedByMe
-                  ? 'border-accent bg-accent/10 text-accent'
-                  : 'border-line text-muted dark:border-line-dark dark:text-muted-dark'
-              }`}
-            >
-              <ArrowBigUp size={16} />
-              <span className="text-xs">{question.upvoteCount}</span>
-            </button>
-            <div className="flex-1">
-              <h1 className="text-xl font-bold text-foreground dark:text-foreground-dark">
-                {question.title}
-              </h1>
-              {question.body && (
-                <p className="mt-2 text-sm text-foreground dark:text-foreground-dark">{question.body}</p>
+      <PageShell narrow>
+        <BackLink href="/questions" label="All questions" />
+        {!question ? (
+          loadError ? (
+            <StateMessage
+              icon={CloudOff}
+              title="We couldn’t load this question"
+              subtitle={loadError}
+              onRetry={load}
+            />
+          ) : (
+            <CardSkeletonList count={2} />
+          )
+        ) : (
+          <>
+            <article className="flex gap-4">
+              <VoteButton
+                count={question.upvoteCount}
+                voted={question.votedByMe}
+                subject="this question"
+                toggle={() => toggleQuestionVote(id)}
+                onChange={({ voted, count }) => {
+                  setVoteError(null);
+                  patch({ votedByMe: voted, upvoteCount: count });
+                }}
+                onError={setVoteError}
+              />
+              <div className="min-w-0 flex-1">
+                <h1 className="text-2xl font-bold leading-tight text-foreground [overflow-wrap:anywhere] sm:text-3xl">
+                  {question.title}
+                </h1>
+                {question.body && (
+                  <p className="mt-3 whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+                    {question.body}
+                  </p>
+                )}
+                {question.teacherId && question.teacherName && (
+                  <p className="mt-3 text-sm text-muted">
+                    About{' '}
+                    <Link
+                      href={`/teachers/${question.teacherId}`}
+                      className="font-semibold text-link hover:underline"
+                    >
+                      {question.teacherName}
+                    </Link>
+                  </p>
+                )}
+                {question.paperTitle && (
+                  <p className="mt-3 text-sm text-muted">
+                    About{' '}
+                    <Link
+                      href={`/papers?q=${encodeURIComponent(question.paperTitle)}`}
+                      className="font-semibold text-link hover:underline"
+                    >
+                      {question.paperTitle}
+                    </Link>
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+                  <span>
+                    {[question.author, question.department, question.createdAt]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  <ReportButton
+                    what="this question"
+                    reported={question.reportedByMe}
+                    onPress={() => setReporting({ kind: 'question' })}
+                  />
+                </div>
+              </div>
+            </article>
+            <ErrorNotice message={voteError} className="mt-4" />
+
+            <section className="mt-8">
+              <h2 className="mb-3 text-xl font-bold text-foreground">
+                {question.answers.length === 0
+                  ? 'No answers yet'
+                  : plural(question.answers.length, 'answer')}
+              </h2>
+              {question.answers.length > 0 && (
+                <ul className="divide-y divide-line rounded-surface border border-line bg-card">
+                  {question.answers.map((answer) => (
+                    <li key={answer.id} className="flex gap-4 p-4 sm:px-5">
+                      <VoteButton
+                        count={answer.upvoteCount}
+                        voted={answer.votedByMe}
+                        subject={`the answer by ${answer.author}`}
+                        toggle={() => toggleAnswerVote(answer.id)}
+                        onChange={({ voted, count }) => {
+                          setVoteError(null);
+                          patchAnswer(answer.id, { votedByMe: voted, upvoteCount: count });
+                        }}
+                        onError={setVoteError}
+                      />
+                      <div className="min-w-0 flex-1">
+                        {answer.accepted && (
+                          <Badge tone="ok">
+                            <CheckCircle2 size={13} aria-hidden />
+                            Accepted answer
+                          </Badge>
+                        )}
+                        <p className="whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+                          {answer.body}
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+                          <span>
+                            {answer.author} · {answer.createdAt}
+                          </span>
+                          <ReportButton
+                            what={`the answer by ${answer.author}`}
+                            reported={answer.reportedByMe}
+                            onPress={() => setReporting({ kind: 'answer', id: answer.id })}
+                          />
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               )}
-              {(question.teacherName || question.paperTitle) && (
-                <span className="mt-2 inline-flex rounded-md bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
-                  About {question.teacherName ?? question.paperTitle}
-                </span>
-              )}
-              <div className="mt-3 flex items-center justify-between text-xs text-muted dark:text-muted-dark">
-                <span>
-                  {question.author} · {question.department ?? 'General'} · {question.createdAt}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => runAction('q-report', () => reportQuestion(questionId))}
-                  disabled={question.reportedByMe || busyActions.has('q-report')}
-                  className="flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Flag size={12} />
-                  {question.reportedByMe ? 'Reported' : 'Report'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+            </section>
 
-        <h2 className="mb-3 mt-6 text-base font-semibold text-foreground dark:text-foreground-dark">
-          {question.answers.length} Answer{question.answers.length === 1 ? '' : 's'}
-        </h2>
+            <AnswerForm questionId={id} onPosted={load} />
+          </>
+        )}
+      </PageShell>
 
-        {question.answers.map((answer) => (
-          <div
-            key={answer.id}
-            className="mb-3 flex gap-3 rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark"
-          >
-            <button
-              type="button"
-              onClick={() => runAction(`a-vote-${answer.id}`, () => toggleAnswerVote(answer.id))}
-              disabled={busyActions.has(`a-vote-${answer.id}`)}
-              className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl border disabled:opacity-50 ${
-                answer.votedByMe
-                  ? 'border-accent bg-accent/10 text-accent'
-                  : 'border-line text-muted dark:border-line-dark dark:text-muted-dark'
-              }`}
-            >
-              <ArrowBigUp size={16} />
-              <span className="text-xs">{answer.upvoteCount}</span>
-            </button>
-            <div className="flex-1">
-              <div className="flex items-center gap-1.5">
-                <p className="text-sm text-foreground dark:text-foreground-dark">{answer.body}</p>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-xs text-muted dark:text-muted-dark">
-                <span className="flex items-center gap-1">
-                  {answer.accepted && <CheckCircle2 size={12} className="text-accent" />}
-                  {answer.author} · {answer.createdAt}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => runAction(`a-report-${answer.id}`, () => reportAnswer(answer.id))}
-                  disabled={answer.reportedByMe || busyActions.has(`a-report-${answer.id}`)}
-                  className="flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Flag size={12} />
-                  {answer.reportedByMe ? 'Reported' : 'Report'}
-                </button>
-              </div>
-            </div>
-          </div>
-        ))}
-
-        <div className="mt-6 rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark">
-          <p className="mb-2 text-sm font-medium text-foreground dark:text-foreground-dark">
-            Write an answer
-          </p>
-          <textarea
-            value={answerBody}
-            onChange={(e) => setAnswerBody(e.target.value)}
-            rows={3}
-            className="mb-2 w-full rounded-lg border border-line bg-background p-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-          />
-          <div className="mb-3 flex items-center justify-between border-t border-line pt-3 dark:border-line-dark">
-            <span className="text-sm text-foreground dark:text-foreground-dark">Post anonymously</span>
-            <Switch checked={answerAnon} onChange={setAnswerAnon} label="Post anonymously" />
-          </div>
-          <Button
-            label="Post answer"
-            onPress={handleAnswer}
-            loading={posting}
-            disabled={answerBody.trim().length === 0}
-          />
-        </div>
-      </div>
+      {reporting && (
+        <ConfirmDialog
+          title={reporting.kind === 'question' ? 'Report this question?' : 'Report this answer?'}
+          confirmLabel="Report"
+          onConfirm={report}
+          onClose={() => setReporting(null)}
+        >
+          Report abuse, personal details or spam. An admin will check it.
+        </ConfirmDialog>
+      )}
     </Screen>
+  );
+}
+
+function ReportButton({
+  what,
+  reported,
+  onPress,
+}: {
+  what: string;
+  reported: boolean;
+  onPress: () => void;
+}) {
+  if (reported) return <span role="status">Reported</span>;
+  return (
+    <button
+      type="button"
+      onClick={onPress}
+      aria-label={`Report ${what}`}
+      className="inline-flex min-h-8 items-center gap-1.5 hover:text-foreground hover:underline"
+    >
+      <Flag size={14} aria-hidden />
+      Report
+    </button>
+  );
+}
+
+function AnswerForm({ questionId, onPosted }: { questionId: string; onPosted: () => Promise<void> }) {
+  const userId = useAuthStore((s) => s.user?.id);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [body, setBody] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(true);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [posting, setPosting] = useState(false);
+
+  const post = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!userId) return;
+    if (body.trim().length < MIN_ANSWER_LENGTH) {
+      setFieldError(`Write at least ${MIN_ANSWER_LENGTH} characters.`);
+      focusFirstError(formRef.current);
+      return;
+    }
+    setPosting(true);
+    setError(null);
+    try {
+      await submitAnswer({ questionId, userId, body, isAnonymous });
+      trackEvent('answer_submitted');
+      setBody('');
+      await onPosted();
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  return (
+    <form
+      ref={formRef}
+      onSubmit={post}
+      noValidate
+      className="mt-8 space-y-4 rounded-surface border border-line bg-card p-4 sm:p-5"
+    >
+      <Field label="Your answer" error={fieldError} required>
+        {(props) => (
+          <textarea
+            {...props}
+            value={body}
+            onChange={(e) => {
+              setBody(e.target.value);
+              setFieldError(null);
+            }}
+            rows={4}
+            className={INPUT_CLASS}
+          />
+        )}
+      </Field>
+      <AnonymousToggle checked={isAnonymous} onChange={setIsAnonymous} />
+      <ErrorNotice message={error} />
+      <Button type="submit" label="Post answer" loading={posting} />
+    </form>
   );
 }

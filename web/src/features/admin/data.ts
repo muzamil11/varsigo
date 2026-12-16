@@ -16,6 +16,8 @@ export interface AdminReview {
   qualityFlags: string[];
   moderationPriority: number;
   reported: boolean;
+  /** Already published, and here only because it was reported. */
+  approved: boolean;
   submittedBy: string;
   createdAt: string;
 }
@@ -50,6 +52,9 @@ export interface AdminStats {
   pendingUploads: number;
   pendingTeacherSuggestions: number;
   pendingCommunityReports: number;
+  /** null when the count couldn't be read. */
+  pendingLinks: number | null;
+  pendingLostFound: number | null;
 }
 
 export interface AdminTeacher {

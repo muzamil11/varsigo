@@ -1,138 +1,59 @@
 'use client';
 
-import {
-  BookOpen,
-  Building2,
-  CalendarDays,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  FileText,
-  GraduationCap,
-  Info,
-  Link2,
-  Tags,
-  UploadCloud,
-} from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowUp, CheckCircle2, ImagePlus, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 
-import { Button, Combobox, Screen } from '@/components';
+import {
+  BackLink,
+  Button,
+  ButtonLink,
+  ChoiceGroup,
+  Combobox,
+  ErrorNotice,
+  Field,
+  focusFirstError,
+  INPUT_CLASS,
+  PageHeader,
+  PageShell,
+  Screen,
+  StateMessage,
+} from '@/components';
 import { fetchDepartments } from '@/features/departments/api';
 import type { Department } from '@/features/departments/types';
 import { suggestImportantLink } from '@/features/links/api';
-import { fetchPaperFolders, uploadPaper, validateUploadFiles } from '@/features/papers/api';
-import type { PaperFolder, PaperKind } from '@/features/papers/data';
-import { formatFileSize } from '@/features/papers/data';
+import { fetchPaperFolders, MAX_IMAGE_PAGES, uploadPaper, validateUploadFiles } from '@/features/papers/api';
+import { formatFileSize, uploadYears, type PaperFolder, type PaperKind } from '@/features/papers/data';
 import { trackEvent } from '@/lib/analytics';
+import { messageOf } from '@/lib/errors';
+import { normalizeUrl } from '@/lib/url';
+import { useUrlParam } from '@/lib/useUrlParam';
 import { useAuthStore } from '@/store/authStore';
 
-const YEARS = ['2026', '2025', '2024', '2023', '2022'];
-
-type UploadMode = 'file' | 'link';
-
-const STEPS = [
-  { label: 'Info', icon: Info },
-  { label: 'Course', icon: GraduationCap },
-  { label: 'Upload', icon: UploadCloud },
-];
-
-function fieldClass(extra = '') {
-  return `h-12 w-full rounded-xl border border-line bg-card px-4 text-sm text-foreground outline-none focus:border-accent dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark ${extra}`;
-}
-
-function Stepper({ step }: { step: number }) {
-  return (
-    <div>
-      <div className="mb-5 h-1.5 overflow-hidden rounded-full bg-line dark:bg-line-dark">
-        <div
-          className="h-full rounded-full bg-accent transition-all"
-          style={{ width: `${((step + 1) / STEPS.length) * 100}%` }}
-        />
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        {STEPS.map((item, index) => {
-          const Icon = item.icon;
-          const complete = index < step;
-          const active = index === step;
-          return (
-            <div key={item.label} className="flex flex-col items-center gap-2">
-              <div
-                className={`flex h-11 w-11 items-center justify-center rounded-full border ${
-                  complete
-                    ? 'border-emerald-500 bg-emerald-500 text-white'
-                    : active
-                      ? 'border-accent bg-accent text-white'
-                      : 'border-line bg-background text-muted dark:border-line-dark dark:bg-background-dark dark:text-muted-dark'
-                }`}
-              >
-                {complete ? <Check size={18} /> : <Icon size={18} />}
-              </div>
-              <span
-                className={`text-xs font-semibold ${
-                  active || complete ? 'text-foreground dark:text-foreground-dark' : 'text-muted dark:text-muted-dark'
-                }`}
-              >
-                {item.label}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+type Mode = 'photos' | 'link';
+type Result = { mode: Mode; published: boolean };
 
 export default function UploadPaperPage() {
-  const router = useRouter();
-  const user = useAuthStore((s) => s.user);
-
-  const [mode, setMode] = useState<UploadMode>('file');
-  const [step, setStep] = useState(0);
+  const userId = useAuthStore((s) => s.user?.id);
+  const formRef = useRef<HTMLFormElement>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [folders, setFolders] = useState<PaperFolder[]>([]);
+
+  const [mode, setMode] = useState<Mode>('photos');
+  const [files, setFiles] = useState<File[]>([]);
+  const [link, setLink] = useState('');
   const [title, setTitle] = useState('');
+  const [kind, setKind] = useState<PaperKind>('past_paper');
+  // Subject pages link here with theirs already chosen.
+  const [folderId, setFolderId] = useUrlParam('folder');
   const [subject, setSubject] = useState('');
-  const [folderId, setFolderId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [year, setYear] = useState('');
-  const [kind, setKind] = useState<PaperKind>('past_paper');
-  const [files, setFiles] = useState<File[]>([]);
-  const [linkUrl, setLinkUrl] = useState('');
+
+  const [checked, setChecked] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const folderOptions = [
-    { value: '', label: 'Not listed — type my own' },
-    ...folders.map((f) => ({ value: f.id, label: f.name })),
-  ];
-
-  const handleSelectFolder = (value: string) => {
-    setFolderId(value);
-    const folder = folders.find((f) => f.id === value);
-    setSubject(folder?.name ?? '');
-  };
-
-  const linkValid = title.trim().length > 0 && subject.trim().length > 0 && linkUrl.trim().length > 0;
-
-  const handleSubmitLink = async () => {
-    if (!user || !linkValid) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await suggestImportantLink({
-        userId: user.id,
-        title: title.trim(),
-        url: linkUrl.trim(),
-        subtitle: subject.trim(),
-        folderId: folderId || null,
-      });
-      router.push('/papers');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not submit link.');
-      setSubmitting(false);
-    }
-  };
+  const [result, setResult] = useState<Result | null>(null);
 
   useEffect(() => {
     fetchDepartments()
@@ -143,404 +64,304 @@ export default function UploadPaperPage() {
       .catch(() => setFolders([]));
   }, []);
 
-  const selectedDepartment = useMemo(
-    () => departments.find((department) => department.id === departmentId),
-    [departments, departmentId],
-  );
+  const folder = folders.find((f) => f.id === folderId);
+  const subjectName = folder?.name ?? subject.trim();
+  const url = normalizeUrl(link);
 
-  const canSubmit =
-    title.trim().length > 0 && subject.trim().length > 0 && files.length > 0 && !submitting;
-  const canContinue =
-    step === 0
-      ? title.trim().length > 0 && Boolean(year)
-      : step === 1
-        ? subject.trim().length > 0
-        : files.length > 0;
-
-  const totalSize = files.reduce((sum, file) => sum + file.size, 0);
-
-  const handleFiles = (list: FileList | null) => {
-    const picked = Array.from(list ?? []);
-    const validationError = validateUploadFiles(picked);
-    setError(validationError);
-    setFiles(picked);
+  const addFiles = (picked: File[]) => {
+    const next = [...files, ...picked];
+    const problem = validateUploadFiles(next);
+    setFilesError(problem);
+    if (!problem) setFiles(next);
   };
 
-  const handleNext = () => {
-    if (!canContinue) return;
-    setError(null);
-    setStep((current) => Math.min(current + 1, STEPS.length - 1));
-  };
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!userId) return;
+    setChecked(true);
+    const problem = mode === 'photos' ? validateUploadFiles(files) : null;
+    setFilesError(problem);
+    if (problem || !title.trim() || !subjectName || (mode === 'link' && !url)) {
+      focusFirstError(formRef.current);
+      return;
+    }
 
-  const handleSubmit = async () => {
-    if (!user || !canSubmit) return;
     setSubmitting(true);
     setError(null);
-    trackEvent('paper_upload_started', { kind });
     try {
-      await uploadPaper({
-        userId: user.id,
-        title,
-        subject,
-        departmentId: departmentId || null,
-        year: year ? Number(year) : null,
-        kind,
-        files,
-        folderId: folderId || null,
-      });
-      trackEvent('paper_upload_completed', { kind });
-      router.push('/papers');
+      if (mode === 'photos') {
+        trackEvent('paper_upload_started', { kind });
+        const { published } = await uploadPaper({
+          userId,
+          title: title.trim(),
+          subject: subjectName,
+          departmentId: departmentId || null,
+          year: year ? Number(year) : null,
+          kind,
+          files,
+          folderId: folder?.id ?? null,
+        });
+        trackEvent('paper_upload_completed', { kind });
+        setResult({ mode, published });
+      } else {
+        const { published } = await suggestImportantLink({
+          userId,
+          title: title.trim(),
+          url: url!,
+          subtitle: subjectName,
+          folderId: folder?.id ?? null,
+        });
+        setResult({ mode, published });
+      }
+      window.scrollTo(0, 0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not upload.');
+      setError(messageOf(err));
+    } finally {
       setSubmitting(false);
     }
   };
 
+  const another = () => {
+    setFiles([]);
+    setLink('');
+    setTitle('');
+    setChecked(false);
+    setResult(null);
+  };
+
+  if (result) {
+    return (
+      <Screen>
+        <StateMessage
+          icon={CheckCircle2}
+          as="h1"
+          title={result.mode === 'photos' ? 'Thanks, your paper is uploaded' : 'Thanks, your link is sent'}
+          subtitle={
+            result.published
+              ? 'It’s published. It can take a few minutes to show for everyone.'
+              : 'An admin will check it before other students can see it.'
+          }
+        >
+          <Button label="Share another" onPress={another} />
+          <ButtonLink href="/papers" label="Back to papers" variant="ghost" />
+        </StateMessage>
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
-      <div className="mx-auto max-w-3xl px-4 py-8">
-        <div className="mb-4 flex rounded-xl border border-line bg-card p-1 dark:border-line-dark dark:bg-card-dark">
-          <button
-            type="button"
-            onClick={() => setMode('file')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2.5 text-sm font-semibold ${
-              mode === 'file'
-                ? 'bg-accent text-white'
-                : 'text-muted dark:text-muted-dark'
-            }`}
-          >
-            <UploadCloud size={16} />
-            Upload a file
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('link')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2.5 text-sm font-semibold ${
-              mode === 'link'
-                ? 'bg-accent text-white'
-                : 'text-muted dark:text-muted-dark'
-            }`}
-          >
-            <Link2 size={16} />
-            Share a link
-          </button>
-        </div>
+      <PageShell narrow>
+        <BackLink href="/papers" label="All papers" />
+        <PageHeader
+          title="Upload a paper or notes"
+          description="Anyone can view it once published, with your display name. Cover roll numbers and names first."
+        />
+        <form ref={formRef} onSubmit={submit} noValidate className="space-y-6">
+          <ChoiceGroup
+            label="What are you sharing?"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'photos', label: 'Photos or scans', detail: 'JPG or PNG, one per page' },
+              { value: 'link', label: 'A link', detail: 'For PDFs, share them on Google Drive' },
+            ]}
+          />
 
-        {mode === 'link' ? (
-          <div className="rounded-2xl border border-line bg-card dark:border-line-dark dark:bg-card-dark">
-            <div className="border-b border-line p-5 dark:border-line-dark">
-              <div className="flex items-center gap-3">
-                <Link2 size={22} className="text-accent" />
-                <div>
-                  <h1 className="text-xl font-bold text-foreground dark:text-foreground-dark">
-                    Share a Link
-                  </h1>
-                  <p className="text-sm text-muted dark:text-muted-dark">
-                    A Drive, Docs, or other link — shared after admin approval.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-4 p-5">
-              <div>
-                <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                  <FileText size={16} className="text-accent" />
-                  Title
-                </div>
-                <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Complete ANA Notes"
-                  className={fieldClass()}
-                />
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                  <BookOpen size={16} className="text-accent" />
-                  Course or subject
-                </div>
-                <Combobox
-                  value={folderId}
-                  onChange={handleSelectFolder}
-                  options={folderOptions}
-                  className={fieldClass()}
-                />
-                {folderId === '' && (
-                  <input
-                    value={subject}
-                    onChange={(e) => setSubject(e.target.value)}
-                    placeholder="e.g. CT-504 Advanced Numerical Analysis"
-                    className={fieldClass('mt-2')}
-                  />
+          {mode === 'photos' ? (
+            <div>
+              <Field
+                label="Pages"
+                hint={`Up to ${MAX_IMAGE_PAGES} pages, 8 MB each, shown in this order.`}
+                error={filesError}
+              >
+                {(props) => (
+                  <label
+                    htmlFor={props.id}
+                    className="relative flex min-h-24 cursor-pointer items-center justify-center gap-3 rounded-control border border-dashed border-control bg-card px-4 font-semibold text-foreground hover:bg-inset has-focus-visible:outline-2 has-focus-visible:outline-link"
+                  >
+                    <ImagePlus size={21} className="text-link" aria-hidden />
+                    {files.length > 0 ? 'Add more pages' : 'Choose photos'}
+                    <input
+                      {...props}
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png"
+                      className="sr-only"
+                      onChange={(e) => {
+                        addFiles(Array.from(e.target.files ?? []));
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
                 )}
-                <p className="mt-1.5 text-xs text-muted dark:text-muted-dark">
-                  Helps admin sort this link under the right subject.
-                </p>
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                  <Link2 size={16} className="text-accent" />
-                  Link URL
-                </div>
-                <input
-                  value={linkUrl}
-                  onChange={(e) => setLinkUrl(e.target.value)}
-                  placeholder="https://drive.google.com/..."
-                  className={fieldClass()}
-                />
-              </div>
-
-              <div className="rounded-xl border border-accent/30 bg-accent/10 p-4 text-sm text-foreground dark:text-foreground-dark">
-                Every submitted link is private until an admin approves it.
-              </div>
-
-              {error && (
-                <p className="rounded-xl border border-line bg-background px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark">
-                  {error}
-                </p>
+              </Field>
+              {files.length > 0 && (
+                <ol className="mt-3 divide-y divide-line rounded-control border border-line bg-card">
+                  {files.map((file, index) => (
+                    <li key={`${file.name}-${index}`} className="flex items-center gap-2 px-3.5 py-1.5 text-sm">
+                      <span className="min-w-0 flex-1 truncate text-foreground">
+                        <span className="font-semibold">Page {index + 1}</span> · {file.name}
+                      </span>
+                      <span className="shrink-0 text-muted">{formatFileSize(file.size)}</span>
+                      <button
+                        type="button"
+                        disabled={index === 0}
+                        onClick={() =>
+                          setFiles((list) => {
+                            const next = [...list];
+                            [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                            return next;
+                          })
+                        }
+                        aria-label={`Move page ${index + 1} up`}
+                        className="flex h-10 w-9 items-center justify-center rounded-control text-muted hover:text-foreground disabled:opacity-30"
+                      >
+                        <ArrowUp size={16} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFiles((list) => list.filter((_, i) => i !== index))}
+                        aria-label={`Remove page ${index + 1}`}
+                        className="flex h-10 w-9 items-center justify-center rounded-control text-muted hover:text-danger"
+                      >
+                        <X size={17} aria-hidden />
+                      </button>
+                    </li>
+                  ))}
+                </ol>
               )}
             </div>
+          ) : (
+            <Field
+              label="Web address"
+              hint="Set it to “Anyone with the link” so other students can open it."
+              error={checked && !url ? 'Enter a full web address, such as https://drive.google.com/…' : null}
+              required
+            >
+              {(props) => (
+                <input
+                  {...props}
+                  type="url"
+                  value={link}
+                  onChange={(e) => setLink(e.target.value)}
+                  placeholder="https://"
+                  className={INPUT_CLASS}
+                />
+              )}
+            </Field>
+          )}
 
-            <div className="flex items-center justify-between gap-3 border-t border-line p-5 dark:border-line-dark">
-              <Button
-                label="Cancel"
-                variant="ghost"
-                onPress={() => router.push('/papers')}
-                className="h-11"
+          <Field
+            label="Title"
+            hint="Include the course, exam and year so it’s easy to find."
+            error={checked && !title.trim() ? 'Give it a title.' : null}
+            required
+          >
+            {(props) => (
+              <input
+                {...props}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Data Structures final 2025"
+                className={INPUT_CLASS}
               />
-              <button
-                type="button"
-                onClick={handleSubmitLink}
-                disabled={!linkValid || submitting}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-6 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-accent/40"
-              >
-                {submitting ? 'Submitting...' : 'Submit Link'}
-                {!submitting && <ChevronRight size={16} />}
-              </button>
-            </div>
-          </div>
-        ) : (
-        <div className="rounded-2xl border border-line bg-card dark:border-line-dark dark:bg-card-dark">
-          <div className="border-b border-line p-5 dark:border-line-dark">
-            <div className="mb-5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <UploadCloud size={22} className="text-accent" />
-                <div>
-                  <h1 className="text-xl font-bold text-foreground dark:text-foreground-dark">
-                    Upload Past Paper
-                  </h1>
-                  <p className="text-sm text-muted dark:text-muted-dark">
-                    Shared after admin approval.
-                  </p>
-                </div>
-              </div>
-              <span className="rounded-full bg-accent/10 px-3 py-1 text-xs font-semibold text-accent">
-                Step {step + 1} of 3
-              </span>
-            </div>
-            <Stepper step={step} />
-          </div>
+            )}
+          </Field>
 
-          <div className="p-5">
-            {step === 0 && (
-              <div className="space-y-4">
-                <div>
-                  <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                    <FileText size={16} className="text-accent" />
-                    Paper title
-                  </div>
-                  <input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Data Structures Final 2025"
-                    className={fieldClass()}
-                  />
-                  <p className="mt-1.5 text-xs text-muted dark:text-muted-dark">
-                    Include course, exam type, and year so students can search it easily.
-                  </p>
-                </div>
+          <Field
+            label="Subject"
+            error={checked && !subjectName && folders.length === 0 ? 'Enter the subject.' : null}
+          >
+            {(props) =>
+              folders.length === 0 ? (
+                <input
+                  {...props}
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className={INPUT_CLASS}
+                />
+              ) : (
+                <Combobox
+                  {...props}
+                  value={folder?.id ?? ''}
+                  onChange={setFolderId}
+                  options={[
+                    { value: '', label: 'Not listed, I’ll type it' },
+                    ...folders.map((f) => ({ value: f.id, label: f.name })),
+                  ]}
+                />
+              )
+            }
+          </Field>
+          {folders.length > 0 && !folder && (
+            <Field
+              label="Subject name"
+              error={checked && !subjectName ? 'Enter the subject.' : null}
+              required
+            >
+              {(props) => (
+                <input
+                  {...props}
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="CT-577 Advanced Theory of Automata"
+                  className={INPUT_CLASS}
+                />
+              )}
+            </Field>
+          )}
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                      <Tags size={16} className="text-accent" />
-                      Type
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setKind('past_paper')}
-                        className={`rounded-xl border px-4 py-3 text-sm font-semibold ${
-                          kind === 'past_paper'
-                            ? 'border-accent bg-accent/10 text-accent'
-                            : 'border-line text-muted dark:border-line-dark dark:text-muted-dark'
-                        }`}
-                      >
-                        Past Paper
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setKind('notes')}
-                        className={`rounded-xl border px-4 py-3 text-sm font-semibold ${
-                          kind === 'notes'
-                            ? 'border-accent bg-accent/10 text-accent'
-                            : 'border-line text-muted dark:border-line-dark dark:text-muted-dark'
-                        }`}
-                      >
-                        Notes
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                      <CalendarDays size={16} className="text-accent" />
-                      Year
-                    </div>
+          {mode === 'photos' && (
+            <>
+              <ChoiceGroup
+                label="Type"
+                value={kind}
+                onChange={setKind}
+                options={[
+                  { value: 'past_paper', label: 'Past paper' },
+                  { value: 'notes', label: 'Notes' },
+                ]}
+              />
+              <div className="grid gap-6 sm:grid-cols-2">
+                <Field label="Department" optional>
+                  {(props) => (
                     <Combobox
+                      {...props}
+                      value={departmentId}
+                      onChange={setDepartmentId}
+                      options={[
+                        { value: '', label: 'Any, or not sure' },
+                        ...departments.map((d) => ({ value: d.id, label: d.name })),
+                      ]}
+                    />
+                  )}
+                </Field>
+                <Field label="Year" optional>
+                  {(props) => (
+                    <Combobox
+                      {...props}
                       value={year}
                       onChange={setYear}
                       options={[
-                        { value: '', label: 'Select year' },
-                        ...YEARS.map((value) => ({ value, label: value })),
+                        { value: '', label: 'Not sure' },
+                        ...uploadYears().map((y) => ({ value: String(y), label: String(y) })),
                       ]}
-                      searchable={false}
-                      className={fieldClass()}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {step === 1 && (
-              <div className="space-y-4">
-                <div>
-                  <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                    <Building2 size={16} className="text-accent" />
-                    Department
-                  </div>
-                  <Combobox
-                    value={departmentId}
-                    onChange={setDepartmentId}
-                    options={[
-                      { value: '', label: 'All departments / not sure' },
-                      ...departments.map((d) => ({ value: d.id, label: d.name })),
-                    ]}
-                    className={fieldClass()}
-                  />
-                </div>
-
-                <div>
-                  <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                    <BookOpen size={16} className="text-accent" />
-                    Course or subject
-                  </div>
-                  <Combobox
-                    value={folderId}
-                    onChange={handleSelectFolder}
-                    options={folderOptions}
-                    className={fieldClass()}
-                  />
-                  {folderId === '' && (
-                    <input
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                      placeholder="e.g. CT-577 Advanced Theory of Automata"
-                      className={fieldClass('mt-2')}
                     />
                   )}
-                  <p className="mt-1.5 text-xs text-muted dark:text-muted-dark">
-                    Not listed? Type your own — admin will sort it into a subject folder.
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-line bg-background p-4 text-sm dark:border-line-dark dark:bg-background-dark">
-                  <p className="font-semibold text-foreground dark:text-foreground-dark">
-                    Current selection
-                  </p>
-                  <p className="mt-1 text-muted dark:text-muted-dark">
-                    {selectedDepartment?.name ?? 'No department selected'} - {subject || 'Course not set'}
-                  </p>
-                </div>
+                </Field>
               </div>
-            )}
+            </>
+          )}
 
-            {step === 2 && (
-              <div className="space-y-4">
-                <label className="block cursor-pointer rounded-2xl border border-dashed border-line bg-background p-8 text-center dark:border-line-dark dark:bg-background-dark">
-                  <input
-                    type="file"
-                    multiple
-                    accept=".jpg,.jpeg,.png"
-                    className="hidden"
-                    onChange={(e) => handleFiles(e.target.files)}
-                  />
-                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/10">
-                    <UploadCloud size={26} className="text-accent" />
-                  </div>
-                  <p className="text-base font-semibold text-foreground dark:text-foreground-dark">
-                    {files.length > 0 ? `${files.length} file(s) selected` : 'Choose images'}
-                  </p>
-                  <p className="mt-2 text-sm text-muted dark:text-muted-dark">
-                    JPG, JPEG, or PNG. Total selected size: {formatFileSize(totalSize)}.
-                  </p>
-                </label>
-
-                <div className="rounded-xl border border-accent/30 bg-accent/10 p-4 text-sm text-foreground dark:text-foreground-dark">
-                  Every upload is private until an admin approves it. This keeps the papers section
-                  useful and clean for students.
-                </div>
-              </div>
-            )}
-
-            {error && (
-              <p className="mt-4 rounded-xl border border-line bg-background px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark">
-                {error}
-              </p>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-3 border-t border-line p-5 dark:border-line-dark">
-            <Button
-              label={step === 0 ? 'Cancel' : 'Back'}
-              variant="ghost"
-              onPress={() => (step === 0 ? router.push('/papers') : setStep((current) => current - 1))}
-              className="h-11"
-            />
-            {step < 2 ? (
-              <button
-                type="button"
-                onClick={handleNext}
-                disabled={!canContinue}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-6 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-accent/40"
-              >
-                Next
-                <ChevronRight size={16} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={!canSubmit}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-6 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-accent/40"
-              >
-                {submitting ? 'Uploading...' : 'Submit Paper'}
-                {!submitting && <ChevronRight size={16} />}
-              </button>
-            )}
-          </div>
-        </div>
-        )}
-
-        <div className="mt-4 flex items-start gap-2 rounded-xl border border-line bg-card p-4 text-sm text-muted dark:border-line-dark dark:bg-card-dark dark:text-muted-dark">
-          <ChevronLeft size={16} className="mt-0.5 shrink-0 text-accent" />
-          {mode === 'file'
-            ? 'You can go back at any step. Papers only appear publicly after approval.'
-            : 'Links only appear publicly after admin approval.'}
-        </div>
-      </div>
+          <ErrorNotice message={error} />
+          <Button
+            type="submit"
+            label={mode === 'photos' ? 'Upload' : 'Send link'}
+            loading={submitting}
+          />
+        </form>
+      </PageShell>
     </Screen>
   );
 }

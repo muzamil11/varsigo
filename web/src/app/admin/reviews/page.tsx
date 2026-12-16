@@ -1,119 +1,111 @@
 'use client';
 
-import { AlertTriangle, Check, Flag, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
+import React, { useState } from 'react';
 
-import { CardSkeletonList, StateMessage } from '@/components';
+import { Badge, Button, ConfirmDialog, ErrorNotice, StateMessage } from '@/components';
 import { approveReview, fetchPendingReviews, rejectReview } from '@/features/admin/api';
 import type { AdminReview } from '@/features/admin/data';
-import { useAuthStore } from '@/store/authStore';
+import {
+  AdminHeading,
+  AdminLoad,
+  LIST_CLASS,
+  ROW_CLASS,
+  useAdminData,
+  useRowAction,
+} from '@/features/admin/ui';
+
+const FLAG_LABELS: Record<string, string> = {
+  thin_comment: 'Very short',
+  repeated_characters: 'Repeated characters',
+  mostly_caps: 'Mostly capitals',
+  possible_abuse: 'Possible abuse',
+};
+
+const score = (value: number | null) => (value ? `${value}/5` : 'not rated');
 
 export default function AdminReviewsPage() {
-  const user = useAuthStore((s) => s.user);
-  const [reviews, setReviews] = useState<AdminReview[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = () => {
-    if (!user?.email) return;
-    setLoading(true);
-    fetchPendingReviews(user.email)
-      .then(setReviews)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-  useEffect(load, [user?.email]);
-
-  const handleApprove = async (id: string) => {
-    if (!user?.email) return;
-    setBusyId(id);
-    try {
-      await approveReview(user.email, id);
-      setReviews((prev) => prev.filter((r) => r.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleReject = async (id: string) => {
-    if (!user?.email) return;
-    setBusyId(id);
-    try {
-      await rejectReview(user.email, id);
-      setReviews((prev) => prev.filter((r) => r.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  if (loading) return <CardSkeletonList padded={false} />;
-  if (error) return <StateMessage icon={AlertTriangle} title="Couldn't load reviews" subtitle={error} />;
-  if (reviews.length === 0) {
-    return <StateMessage icon={Check} title="All caught up" subtitle="No pending reviews." />;
-  }
+  const state = useAdminData(fetchPendingReviews);
+  const { busyId, error, run } = useRowAction(state.reload);
+  const [deleting, setDeleting] = useState<AdminReview | null>(null);
 
   return (
-    <div>
-      {reviews.map((review) => (
-        <div
-          key={review.id}
-          className="mb-3 rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark"
+    <>
+      <AdminHeading title="Reviews">
+        New reviews, and published ones that students have reported.
+      </AdminHeading>
+      <ErrorNotice message={error} className="mb-4" />
+      <AdminLoad state={state} what="the reviews">
+        {(reviews) =>
+          reviews.length === 0 ? (
+            <StateMessage icon={Check} title="Nothing waiting" />
+          ) : (
+            <ul className={LIST_CLASS}>
+              {reviews.map((review) => (
+                <li key={review.id} className={ROW_CLASS}>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-bold text-foreground">{review.teacherName}</h3>
+                      {review.approved && <Badge tone="neutral">Published</Badge>}
+                      {review.reported && <Badge tone="danger">Reported</Badge>}
+                      {review.qualityFlags.map((flag) => (
+                        <Badge key={flag} tone="warn">
+                          {FLAG_LABELS[flag] ?? flag}
+                        </Badge>
+                      ))}
+                    </div>
+                    <p className="mt-0.5 text-sm text-muted">
+                      {[review.submittedBy, review.createdAt, review.courseName]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                    {review.comment && (
+                      <p className="mt-2 whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+                        {review.comment}
+                      </p>
+                    )}
+                    <p className="mt-2 text-sm text-muted">
+                      Teaching {score(review.teachingScore)} · Grading {score(review.gradingScore)} ·
+                      Attendance {score(review.attendanceScore)} · Approachability{' '}
+                      {score(review.helpfulnessScore)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      label={review.approved ? 'Keep' : 'Approve'}
+                      ariaLabel={`${review.approved ? 'Keep' : 'Approve'} review of ${review.teacherName}`}
+                      size="sm"
+                      loading={busyId === review.id}
+                      onPress={() => run(review.id, () => approveReview(state.email, review.id))}
+                    />
+                    <Button
+                      label="Delete"
+                      ariaLabel={`Delete review of ${review.teacherName}`}
+                      size="sm"
+                      variant="danger"
+                      disabled={busyId === review.id}
+                      onPress={() => setDeleting(review)}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </AdminLoad>
+      {deleting && (
+        <ConfirmDialog
+          title={`Delete this review of ${deleting.teacherName}?`}
+          confirmLabel="Delete review"
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            await rejectReview(state.email, deleting.id);
+            await state.reload();
+          }}
         >
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="font-semibold text-foreground dark:text-foreground-dark">
-                {review.teacherName}
-              </p>
-              {review.courseName && (
-                <p className="text-xs font-medium text-accent">{review.courseName}</p>
-              )}
-              <p className="text-xs text-muted dark:text-muted-dark">
-                {review.submittedBy} · {review.createdAt}
-                {review.reported && <span className="ml-2 text-red-500">Reported</span>}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => handleApprove(review.id)}
-                disabled={busyId === review.id}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-green-500/10 text-green-600 disabled:opacity-50"
-              >
-                <Check size={16} />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleReject(review.id)}
-                disabled={busyId === review.id}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/10 text-red-600 disabled:opacity-50"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
-          {review.comment && (
-            <p className="mt-2 text-sm text-foreground dark:text-foreground-dark">{review.comment}</p>
-          )}
-          <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted dark:text-muted-dark">
-            <span>Teaching {review.teachingScore}/5</span>
-            <span>Grading {review.gradingScore}/5</span>
-            <span>Attendance leniency {review.attendanceScore}/5</span>
-            <span>Helpfulness {review.helpfulnessScore}/5</span>
-            {review.qualityFlags.length > 0 && (
-              <span className="flex items-center gap-1 text-amber-500">
-                <Flag size={12} /> {review.qualityFlags.join(', ')}
-              </span>
-            )}
-          </div>
-        </div>
-      ))}
-    </div>
+          It’s removed for good, and the student isn’t told.
+        </ConfirmDialog>
+      )}
+    </>
   );
 }

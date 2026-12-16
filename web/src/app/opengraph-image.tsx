@@ -18,7 +18,7 @@ export default function OpengraphImage() {
           alignItems: 'center',
           justifyContent: 'center',
           gap: 28,
-          background: '#0A0A0A',
+          background: '#13233F',
         }}
       >
         <div
@@ -29,7 +29,7 @@ export default function OpengraphImage() {
             width: 120,
             height: 120,
             borderRadius: 28,
-            background: '#6366F1',
+            background: '#4F46E5',
           }}
         >
           <svg
@@ -58,8 +58,8 @@ export default function OpengraphImage() {
         >
           NEDHub
         </div>
-        <div style={{ display: 'flex', fontSize: 28, color: '#A1A1AA' }}>
-          Teacher Reviews · Past Papers · FAQ
+        <div style={{ display: 'flex', fontSize: 28, color: '#C3CCE0' }}>
+          Past papers · Teacher reviews · Q&A
         </div>
       </div>
     ),

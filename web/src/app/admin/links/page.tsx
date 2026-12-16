@@ -1,9 +1,25 @@
 'use client';
 
-import { AlertTriangle, CheckCircle2, Trash2 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
+import React, { useState } from 'react';
 
-import { Button, CardSkeletonList, Combobox, StateMessage } from '@/components';
+import {
+  Button,
+  Combobox,
+  ConfirmDialog,
+  ErrorNotice,
+  Field,
+  INPUT_CLASS,
+  StateMessage,
+} from '@/components';
+import {
+  AdminHeading,
+  AdminLoad,
+  LIST_CLASS,
+  ROW_CLASS,
+  useAdminData,
+  useRowAction,
+} from '@/features/admin/ui';
 import {
   addImportantLink,
   approveImportantLink,
@@ -14,262 +30,212 @@ import {
 } from '@/features/links/api';
 import type { ImportantLink, PendingImportantLink } from '@/features/links/data';
 import { fetchPaperFolders } from '@/features/papers/api';
-import type { PaperFolder } from '@/features/papers/data';
-import { useAuthStore } from '@/store/authStore';
+import { normalizeUrl } from '@/lib/url';
+
+const load = async (email: string) => {
+  const [published, pending, folders] = await Promise.all([
+    fetchAllImportantLinks(email),
+    fetchPendingImportantLinks(email),
+    fetchPaperFolders(),
+  ]);
+  return { published, pending, folders };
+};
 
 export default function AdminLinksPage() {
-  const user = useAuthStore((s) => s.user);
-  const [links, setLinks] = useState<ImportantLink[]>([]);
-  const [pending, setPending] = useState<PendingImportantLink[]>([]);
-  const [folders, setFolders] = useState<PaperFolder[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const state = useAdminData(load);
+  const { busyId, error, run } = useRowAction(state.reload);
+  const [deleting, setDeleting] = useState<ImportantLink | null>(null);
+
+  return (
+    <AdminLoad state={state} what="the links">
+      {({ published, pending, folders }) => {
+        const places = [
+          { value: '', label: 'Useful links page' },
+          ...folders.map((f) => ({ value: f.id, label: f.name })),
+        ];
+        const row = (link: ImportantLink | PendingImportantLink, isPending: boolean) => (
+          <li key={link.id} className={ROW_CLASS}>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-bold text-foreground">{link.title}</h3>
+              <a
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block text-sm leading-6 text-link underline [overflow-wrap:anywhere]"
+              >
+                {link.url}
+              </a>
+              <p className="text-sm text-muted">
+                {[
+                  link.subtitle,
+                  'submittedBy' in link && `Suggested by ${link.submittedBy}, ${link.createdAt}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+              <Combobox
+                label={`Where “${link.title}” appears`}
+                value={link.folderId ?? ''}
+                onChange={(folderId) =>
+                  run(link.id, () => updateImportantLinkFolder(state.email, link.id, folderId || null))
+                }
+                options={places}
+                disabled={busyId === link.id}
+                containerClassName="mt-3 max-w-xs"
+              />
+            </div>
+            <div className="flex shrink-0 gap-2">
+              {isPending && (
+                <Button
+                  label="Approve"
+                  ariaLabel={`Approve ${link.title}`}
+                  size="sm"
+                  loading={busyId === link.id}
+                  onPress={() => run(link.id, () => approveImportantLink(state.email, link.id))}
+                />
+              )}
+              <Button
+                label="Delete"
+                ariaLabel={`Delete ${link.title}`}
+                size="sm"
+                variant="danger"
+                disabled={busyId === link.id}
+                onPress={() => setDeleting(link)}
+              />
+            </div>
+          </li>
+        );
+
+        return (
+          <div className="space-y-10">
+            <section>
+              <AdminHeading title="Suggested links">
+                Open each link before approving it.
+              </AdminHeading>
+              <ErrorNotice message={error} className="mb-4" />
+              {pending.length === 0 ? (
+                <StateMessage icon={Check} title="Nothing waiting" />
+              ) : (
+                <ul className={LIST_CLASS}>{pending.map((link) => row(link, true))}</ul>
+              )}
+            </section>
+            <AddLink email={state.email} places={places} onAdded={state.reload} />
+            <section>
+              <AdminHeading title="Published links" />
+              {published.length === 0 ? (
+                <p className="text-muted">None yet.</p>
+              ) : (
+                <ul className={LIST_CLASS}>{published.map((link) => row(link, false))}</ul>
+              )}
+            </section>
+            {deleting && (
+              <ConfirmDialog
+                title={`Delete “${deleting.title}”?`}
+                confirmLabel="Delete link"
+                onClose={() => setDeleting(null)}
+                onConfirm={async () => {
+                  await deleteImportantLink(state.email, deleting.id);
+                  await state.reload();
+                }}
+              >
+                This can’t be undone.
+              </ConfirmDialog>
+            )}
+          </div>
+        );
+      }}
+    </AdminLoad>
+  );
+}
+
+function AddLink({
+  email,
+  places,
+  onAdded,
+}: {
+  email: string;
+  places: { value: string; label: string }[];
+  onAdded: () => Promise<void>;
+}) {
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
   const [subtitle, setSubtitle] = useState('');
-  const [newFolderId, setNewFolderId] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [folderId, setFolderId] = useState('');
+  const { busyId, error, run } = useRowAction(onAdded);
+  const link = normalizeUrl(url);
 
-  const load = () => {
-    if (!user?.email) return;
-    setLoading(true);
-    Promise.all([
-      fetchAllImportantLinks(user.email),
-      fetchPendingImportantLinks(user.email),
-      fetchPaperFolders(),
-    ])
-      .then(([approved, pendingRows, folderList]) => {
-        setLinks(approved);
-        setPending(pendingRows);
-        setFolders(folderList);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-  useEffect(load, [user?.email]);
-
-  const folderOptions = [
-    { value: '', label: 'General (Home)' },
-    ...folders.map((f) => ({ value: f.id, label: f.name })),
-  ];
-
-  const isValid = title.trim().length > 0 && url.trim().length > 0;
-
-  const handleAdd = async () => {
-    if (!user?.email || !isValid) return;
-    setAdding(true);
-    setError(null);
-    try {
+  const add = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!title.trim() || !link) return;
+    void run('add', async () => {
       await addImportantLink({
-        adminEmail: user.email,
+        adminEmail: email,
         title: title.trim(),
-        url: url.trim(),
+        url: link,
         subtitle: subtitle.trim() || undefined,
-        folderId: newFolderId || null,
+        folderId: folderId || null,
       });
       setTitle('');
       setUrl('');
       setSubtitle('');
-      setNewFolderId('');
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add link.');
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  const handleAssignFolder = async (linkId: string, folderId: string) => {
-    if (!user?.email) return;
-    try {
-      await updateImportantLinkFolder(user.email, linkId, folderId || null);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update folder.');
-    }
-  };
-
-  const handleApprove = async (id: string) => {
-    if (!user?.email) return;
-    const previous = pending;
-    setPending((prev) => prev.filter((l) => l.id !== id));
-    try {
-      await approveImportantLink(user.email, id);
-      load();
-    } catch (err) {
-      setPending(previous);
-      setError(err instanceof Error ? err.message : 'Could not approve link.');
-    }
-  };
-
-  const handleReject = async (id: string) => {
-    if (!user?.email) return;
-    const previous = pending;
-    setPending((prev) => prev.filter((l) => l.id !== id));
-    try {
-      await deleteImportantLink(user.email, id);
-    } catch (err) {
-      setPending(previous);
-      setError(err instanceof Error ? err.message : 'Could not reject link.');
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!user?.email) return;
-    const previous = links;
-    setLinks((prev) => prev.filter((l) => l.id !== id));
-    try {
-      await deleteImportantLink(user.email, id);
-    } catch (err) {
-      setLinks(previous);
-      setError(err instanceof Error ? err.message : 'Could not delete link.');
-    }
+    });
   };
 
   return (
-    <div>
-      <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="Title (e.g. Past Papers Drive)"
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
+    <section>
+      <AdminHeading title="Add a link" />
+      <form onSubmit={add} className="space-y-4 rounded-surface border border-line bg-card p-4 sm:p-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Title" required>
+            {(props) => (
+              <input
+                {...props}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            )}
+          </Field>
+          <Field
+            label="Web address"
+            error={url && !link ? 'Enter a full web address.' : null}
+            required
+          >
+            {(props) => (
+              <input
+                {...props}
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                inputMode="url"
+                placeholder="https://"
+                className={INPUT_CLASS}
+              />
+            )}
+          </Field>
+          <Field label="Short description" optional>
+            {(props) => (
+              <input
+                {...props}
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            )}
+          </Field>
+          <Field label="Where it appears">
+            {(props) => (
+              <Combobox {...props} value={folderId} onChange={setFolderId} options={places} />
+            )}
+          </Field>
+        </div>
+        <ErrorNotice message={error} />
+        <Button
+          type="submit"
+          label="Add link"
+          loading={busyId === 'add'}
+          disabled={!title.trim() || !link}
         />
-        <input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://..."
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-        <input
-          value={subtitle}
-          onChange={(e) => setSubtitle(e.target.value)}
-          placeholder="Subtitle (optional)"
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-      </div>
-      <div className="mb-3 max-w-xs">
-        <Combobox
-          value={newFolderId}
-          onChange={setNewFolderId}
-          options={folderOptions}
-          searchable={false}
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-      </div>
-      <Button label="Add link" onPress={handleAdd} loading={adding} disabled={!isValid} className="mb-6" />
-
-      {error && (
-        <p className="mb-4 rounded-lg border border-line bg-card px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark">
-          {error}
-        </p>
-      )}
-
-      {loading ? (
-        <CardSkeletonList padded={false} />
-      ) : (
-        <>
-          <h2 className="mb-3 text-base font-semibold text-foreground dark:text-foreground-dark">
-            Pending suggestions {pending.length > 0 ? `(${pending.length})` : ''}
-          </h2>
-          {pending.length === 0 ? (
-            <StateMessage icon={CheckCircle2} title="No pending suggestions" />
-          ) : (
-            <div className="mb-6 space-y-2">
-              {pending.map((link) => (
-                <div
-                  key={link.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card px-4 py-3 dark:border-line-dark dark:bg-card-dark"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-foreground dark:text-foreground-dark">
-                      {link.title}
-                    </p>
-                    <a
-                      href={link.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block truncate text-xs text-accent hover:underline"
-                    >
-                      {link.url}
-                    </a>
-                    <p className="mt-0.5 text-xs text-muted dark:text-muted-dark">
-                      Suggested by {link.submittedBy} · {link.createdAt}
-                      {link.subtitle ? ` · ${link.subtitle}` : ''}
-                    </p>
-                    <div className="mt-2 max-w-xs">
-                      <Combobox
-                        value={link.folderId ?? ''}
-                        onChange={(folderId) => handleAssignFolder(link.id, folderId)}
-                        options={folderOptions}
-                        searchable={false}
-                        className="h-9 rounded-lg border border-line bg-background px-3 text-xs text-foreground dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    <Button label="Approve" onPress={() => handleApprove(link.id)} className="h-9 px-3" />
-                    <Button
-                      label="Reject"
-                      variant="ghost"
-                      onPress={() => handleReject(link.id)}
-                      className="h-9 px-3"
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <h2 className="mb-3 text-base font-semibold text-foreground dark:text-foreground-dark">
-            Existing links
-          </h2>
-          {links.length === 0 ? (
-            <StateMessage icon={AlertTriangle} title="No links yet" />
-          ) : (
-            links.map((link) => (
-              <div
-                key={link.id}
-                className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-line bg-card px-4 py-3 dark:border-line-dark dark:bg-card-dark"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground dark:text-foreground-dark">
-                    {link.title}
-                  </p>
-                  <a
-                    href={link.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block truncate text-xs text-accent hover:underline"
-                  >
-                    {link.url}
-                  </a>
-                  {folders.length > 0 && (
-                    <div className="mt-2 max-w-xs">
-                      <Combobox
-                        value={link.folderId ?? ''}
-                        onChange={(folderId) => handleAssignFolder(link.id, folderId)}
-                        options={folderOptions}
-                        searchable={false}
-                        className="h-9 rounded-lg border border-line bg-background px-3 text-xs text-foreground dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-                      />
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(link.id)}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-500/10 text-red-600"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            ))
-          )}
-        </>
-      )}
-    </div>
+      </form>
+    </section>
   );
 }

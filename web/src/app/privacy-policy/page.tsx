@@ -1,125 +1,102 @@
-import type { Metadata } from 'next';
+import Link from 'next/link';
 import React from 'react';
 
-import { PageShell, Screen } from '@/components';
-import { CONTACT_EMAIL } from '@/lib/contact';
+import { ContactEmail, InfoPage, InfoSection } from '@/components';
+import { pageMetadata } from '@/lib/metadata';
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: 'Privacy Policy',
-  description: 'What data NEDHub collects, why, and how it is used.',
-};
-
-function Section({ heading, children }: { heading: string; children: React.ReactNode }) {
-  return (
-    <section>
-      <h2 className="mb-2 text-base font-semibold text-foreground dark:text-foreground-dark">
-        {heading}
-      </h2>
-      <div className="space-y-3 text-sm leading-7 text-muted dark:text-muted-dark">{children}</div>
-    </section>
-  );
-}
+  description: 'What NEDHub stores about you, who can see it, and how to have it deleted.',
+  path: '/privacy-policy',
+});
 
 export default function PrivacyPolicyPage() {
   return (
-    <Screen>
-      <PageShell className="max-w-3xl py-12">
-        <h1 className="text-3xl font-bold text-foreground dark:text-foreground-dark">
-          Privacy Policy
-        </h1>
-        <p className="mt-2 text-sm text-muted dark:text-muted-dark">Last updated October 2026</p>
-
-        <div className="mt-8 space-y-8">
-          <Section heading="1. Information we collect">
-            <p>
-              When you sign in with Google, we receive your name and email from Google/Firebase
-              and store them against your account (keyed by your Firebase user ID) so your
-              reviews, uploads, and questions can be tied to your account. We also store whatever
-              content you choose to submit — reviews, ratings, uploaded files, links, and
-              questions.
-            </p>
-            <p>
-              Browsing NEDHub without signing in — Papers, FAQ, and these info pages — doesn&apos;t
-              require or collect any account information.
-            </p>
-          </Section>
-
-          <Section heading="2. Anonymous analytics">
-            <p>
-              We use PostHog to understand how many people use NEDHub and which pages are
-              useful — nothing more. This tracking is anonymous by design: no name, email, or
-              account data is ever sent to it, no profile is built for you, autocapture and
-              session recording are both off, and we never link an analytics event back to a
-              signed-in identity. It only runs on the live site, never during development.
-            </p>
-          </Section>
-
-          <Section heading="3. Third-party services we use">
-            <ul className="list-disc space-y-1 pl-5">
-              <li>
-                <strong className="text-foreground dark:text-foreground-dark">
-                  Google Sign-In / Firebase Authentication
-                </strong>{' '}
-                — handles sign-in and verifies your identity.
-              </li>
-              <li>
-                <strong className="text-foreground dark:text-foreground-dark">Supabase</strong> —
-                stores app data (your account row, reviews, uploads, questions) and hosts
-                uploaded files.
-              </li>
-              <li>
-                <strong className="text-foreground dark:text-foreground-dark">PostHog</strong> —
-                anonymous product analytics, as described above.
-              </li>
-            </ul>
-            <p>Each has its own privacy policy governing how they handle data on their end.</p>
-          </Section>
-
-          <Section heading="4. How we use your information">
-            <p>
-              To run the core features — showing your reviews/uploads to other students, letting
-              you manage what you&apos;ve posted, and (if you&apos;re flagged as an admin)
-              moderating content. We don&apos;t sell your data, and we don&apos;t use it for
-              advertising.
-            </p>
-          </Section>
-
-          <Section heading="5. Your data, your control">
-            <p>
-              Reviews can be posted anonymously. To request that your account or submitted
-              content be deleted, email{' '}
-              <a href={`mailto:${CONTACT_EMAIL}`} className="font-medium text-accent underline">
-                {CONTACT_EMAIL}
-              </a>
-              .
-            </p>
-          </Section>
-
-          <Section heading="6. Children's privacy">
-            <p>
-              NEDHub is built for university students and isn&apos;t directed at children under
-              13.
-            </p>
-          </Section>
-
-          <Section heading="7. Changes to this policy">
-            <p>
-              This policy may be updated as NEDHub changes. Material changes will be reflected
-              here with an updated date.
-            </p>
-          </Section>
-
-          <Section heading="8. Contact">
-            <p>
-              Questions about this policy:{' '}
-              <a href={`mailto:${CONTACT_EMAIL}`} className="font-medium text-accent underline">
-                {CONTACT_EMAIL}
-              </a>
-              .
-            </p>
-          </Section>
-        </div>
-      </PageShell>
-    </Screen>
+    <InfoPage title="Privacy Policy" description="Last updated December 2026">
+      <InfoSection title="1. What we store">
+        <ul>
+          <li>
+            <strong>Your account</strong>: the email address and account ID from your Google
+            sign-in, and the display name you type in.
+          </li>
+          <li>
+            <strong>What you post</strong>: reviews, papers, links, questions, answers, votes and
+            reports.
+          </li>
+          <li>
+            <strong>Lost &amp; Found posts</strong>: the name, email and WhatsApp number you enter,
+            along with the item details.
+          </li>
+        </ul>
+        <p>
+          Browsing papers, links, common questions and the GPA calculator doesn’t need an account.
+          Grades you enter in the calculator stay in your browser and aren’t sent to us. Your theme
+          and privacy choices are kept in your browser too.
+        </p>
+      </InfoSection>
+      <InfoSection title="2. Who can see it">
+        <ul>
+          <li>
+            <strong>Papers and notes</strong> can be opened by anyone once published, with your
+            display name.
+          </li>
+          <li>
+            <strong>Reviews, questions and answers</strong> are for signed-in students. They show
+            your display name unless you post anonymously. An anonymous post still has your account
+            recorded against it, so abuse can be dealt with.
+          </li>
+          <li>
+            <strong>Lost &amp; Found contact details</strong> are shown to every signed-in student
+            once the post is approved.
+          </li>
+          <li>
+            <strong>Your email address</strong> isn’t shown on your posts. An admin can see it next
+            to links and teachers you suggest.
+          </li>
+        </ul>
+        <p>We don’t sell your data or use it for advertising.</p>
+      </InfoSection>
+      <InfoSection title="3. Analytics">
+        <p>
+          We use PostHog to see which pages are used, and actions such as a paper being opened. We
+          don’t send it your name, email or account, or what you search for, and session recording
+          is off.
+        </p>
+      </InfoSection>
+      <InfoSection title="4. Services we rely on">
+        <ul>
+          <li>
+            <strong>Google and Firebase</strong> handle signing in.
+          </li>
+          <li>
+            <strong>Supabase</strong> stores accounts, posts and uploaded files.
+          </li>
+          <li>
+            <strong>PostHog</strong> provides the analytics described above.
+          </li>
+        </ul>
+        <p>Each has its own privacy policy for the data it handles.</p>
+      </InfoSection>
+      <InfoSection title="5. Changing or deleting your data">
+        <p>
+          You can change your display name from the account menu. To have a post or your whole
+          account deleted, email <ContactEmail /> from the address you sign in with. See{' '}
+          <Link href="/contact">Contact</Link> for what to include.
+        </p>
+      </InfoSection>
+      <InfoSection title="6. Children">
+        <p>
+          NEDHub is built for university students and isn’t directed at children under 13.
+        </p>
+      </InfoSection>
+      <InfoSection title="7. Changes to this policy">
+        <p>If this policy changes, we’ll update this page and the date at the top.</p>
+      </InfoSection>
+      <InfoSection title="8. Contact">
+        <p>
+          Questions about this policy: <ContactEmail />.
+        </p>
+      </InfoSection>
+    </InfoPage>
   );
 }

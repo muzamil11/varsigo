@@ -1,13 +1,15 @@
-import type { Metadata } from 'next';
 import React from 'react';
 
 import { Screen } from '@/components';
 import { FaqAccordion } from '@/features/faq/FaqAccordion';
+import { pageMetadata } from '@/lib/metadata';
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: 'FAQ',
-  description: 'Frequently asked questions about NED University — admissions, CGPA, fees, attendance, and more.',
-};
+  description:
+    'Answers about NED University admissions, entry tests, results, transcripts and academic documents.',
+  path: '/faq',
+});
 
 export default function FaqPage() {
   return (

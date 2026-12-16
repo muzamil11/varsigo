@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { palette, type ThemeColors, type ThemeName } from '@/theme/colors';
+type ThemeName = 'dark' | 'light';
 
 interface ThemeState {
   theme: ThemeName;
@@ -38,10 +38,3 @@ export const useThemeStore = create<ThemeState>()(
     },
   ),
 );
-
-/** Raw color values for the active theme — for props that need real color
- *  strings (icon fills, chart colors) instead of classNames. */
-export function useThemeColors(): ThemeColors {
-  const theme = useThemeStore((s) => s.theme);
-  return palette[theme];
-}

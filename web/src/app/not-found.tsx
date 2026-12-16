@@ -1,20 +1,23 @@
-'use client';
-
 import { SearchX } from 'lucide-react';
-import Link from 'next/link';
+import type { Metadata } from 'next';
 import React from 'react';
 
-import { Screen, StateMessage } from '@/components';
+import { ButtonLink, Screen, StateMessage } from '@/components';
+
+export const metadata: Metadata = { title: 'Page not found' };
 
 export default function NotFound() {
   return (
     <Screen>
-      <StateMessage icon={SearchX} title="Page not found" subtitle="This page doesn't exist or was removed." />
-      <div className="flex justify-center pb-12">
-        <Link href="/" className="rounded-xl bg-accent px-6 py-3 text-base font-semibold text-white">
-          Back to Home
-        </Link>
-      </div>
+      <StateMessage
+        icon={SearchX}
+        as="h1"
+        title="Page not found"
+        subtitle="The address may be wrong, or what was here has been removed."
+      >
+        <ButtonLink href="/search" label="Search NEDHub" />
+        <ButtonLink href="/" label="Go to home" variant="ghost" />
+      </StateMessage>
     </Screen>
   );
 }

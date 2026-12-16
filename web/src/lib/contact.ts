@@ -1,5 +1,4 @@
-/** Single source of truth for the contact email shown on /contact and in
- *  the Privacy Policy. Set NEXT_PUBLIC_CONTACT_EMAIL to override; falls
- *  back to the admin email since this is currently a one-person project. */
-export const CONTACT_EMAIL =
-  process.env.NEXT_PUBLIC_CONTACT_EMAIL || process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'contact@example.com';
+/** The address shown on Contact and the policy pages. Null when the site has
+ *  none configured, so pages can say so instead of showing a made-up one. */
+export const CONTACT_EMAIL: string | null =
+  process.env.NEXT_PUBLIC_CONTACT_EMAIL || process.env.NEXT_PUBLIC_ADMIN_EMAIL || null;

@@ -3,24 +3,21 @@
 import { Moon, Sun } from 'lucide-react';
 import React from 'react';
 
-import { useThemeColors, useThemeStore } from '@/store/themeStore';
+import { useThemeStore } from '@/store/themeStore';
 
-/** Sun/moon icon button that flips the app theme. */
+/** The icon is chosen in CSS from the <html> class, so it is right on first
+ *  paint even before the stored theme has been read. */
 export function ThemeToggle() {
-  const { theme, toggleTheme } = useThemeStore();
-  const colors = useThemeColors();
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
   return (
     <button
       type="button"
       onClick={toggleTheme}
-      aria-label="Toggle theme"
-      className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-card dark:border-line-dark dark:bg-card-dark"
+      aria-label="Switch between light and dark theme"
+      className="flex h-10 w-10 items-center justify-center rounded-control text-foreground hover:bg-inset"
     >
-      {theme === 'dark' ? (
-        <Sun size={18} color={colors.text} />
-      ) : (
-        <Moon size={18} color={colors.text} />
-      )}
+      <Sun size={19} className="hidden dark:block" aria-hidden />
+      <Moon size={19} className="dark:hidden" aria-hidden />
     </button>
   );
 }

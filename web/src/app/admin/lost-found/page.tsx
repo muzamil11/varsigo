@@ -1,114 +1,98 @@
 'use client';
 
-import { AlertTriangle, Check, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
+import React from 'react';
 
-import { CardSkeletonList, StateMessage } from '@/components';
+import { Badge, Button, ErrorNotice, StateMessage } from '@/components';
+import {
+  AdminHeading,
+  AdminLoad,
+  LIST_CLASS,
+  ROW_CLASS,
+  useAdminData,
+  useRowAction,
+} from '@/features/admin/ui';
 import {
   approveLostFoundItem,
   fetchPendingLostFoundItems,
   rejectLostFoundItem,
 } from '@/features/lost-found/api';
-import { LOST_FOUND_KIND_LABELS, type LostFoundItem } from '@/features/lost-found/data';
+import { LOST_FOUND_KIND_LABELS } from '@/features/lost-found/data';
 
 export default function AdminLostFoundPage() {
-  const [items, setItems] = useState<LostFoundItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = () => {
-    setLoading(true);
-    setError(null);
-    fetchPendingLostFoundItems()
-      .then(setItems)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    void Promise.resolve().then(load);
-  }, []);
-
-  const moderate = async (item: LostFoundItem, action: 'approve' | 'reject') => {
-    setBusyId(item.id);
-    setError(null);
-    try {
-      if (action === 'approve') {
-        await approveLostFoundItem(item.id);
-      } else {
-        await rejectLostFoundItem(item.id);
-      }
-      setItems((current) => current.filter((candidate) => candidate.id !== item.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  if (loading) return <CardSkeletonList padded={false} />;
-  if (error) {
-    return <StateMessage icon={AlertTriangle} title="Couldn't load Lost & Found" subtitle={error} />;
-  }
-  if (items.length === 0) {
-    return <StateMessage icon={Check} title="All caught up" subtitle="No pending lost/found items." />;
-  }
+  const state = useAdminData(fetchPendingLostFoundItems);
+  const { busyId, error, run } = useRowAction(state.reload);
 
   return (
-    <div className="grid gap-3">
-      {items.map((item) => (
-        <article
-          key={item.id}
-          className="rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark"
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <span className="rounded-full bg-accent/10 px-3 py-1 text-xs font-bold uppercase tracking-[0.12em] text-accent">
-                {LOST_FOUND_KIND_LABELS[item.kind]}
-              </span>
-              <h2 className="mt-3 text-lg font-bold text-foreground dark:text-foreground-dark">
-                {item.itemName}
-              </h2>
-              <p className="mt-2 text-sm leading-6 text-muted dark:text-muted-dark">
-                {item.description}
-              </p>
-              <p className="mt-3 text-xs text-muted dark:text-muted-dark">
-                {item.location} · {item.contactName} · {item.email}
-                {item.whatsapp ? ` · ${item.whatsapp}` : ''}
-              </p>
-              {item.photoUrl && (
-                <a
-                  href={item.photoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-2 inline-flex text-sm font-semibold text-accent"
-                >
-                  View photo
-                </a>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => moderate(item, 'approve')}
-                disabled={busyId === item.id}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-green-500/10 text-green-600 disabled:opacity-50"
-              >
-                <Check size={17} />
-              </button>
-              <button
-                type="button"
-                onClick={() => moderate(item, 'reject')}
-                disabled={busyId === item.id}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/10 text-red-600 disabled:opacity-50"
-              >
-                <X size={17} />
-              </button>
-            </div>
-          </div>
-        </article>
-      ))}
-    </div>
+    <>
+      <AdminHeading title="Lost & Found">
+        Approving a post shows its contact details to every signed-in student.
+      </AdminHeading>
+      <ErrorNotice message={error} className="mb-4" />
+      <AdminLoad state={state} what="the posts">
+        {(items) =>
+          items.length === 0 ? (
+            <StateMessage icon={Check} title="Nothing waiting" />
+          ) : (
+            <ul className={LIST_CLASS}>
+              {items.map((item) => (
+                <li key={item.id} className={ROW_CLASS}>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={item.kind === 'lost' ? 'warn' : 'ok'}>
+                        {LOST_FOUND_KIND_LABELS[item.kind]}
+                      </Badge>
+                      <h3 className="font-bold text-foreground">{item.itemName}</h3>
+                    </div>
+                    <p className="mt-2 whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+                      {item.description}
+                    </p>
+                    <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
+                      {[
+                        item.location,
+                        item.campus,
+                        item.contactName,
+                        item.email,
+                        item.whatsapp,
+                        item.createdAt,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                    {item.photoUrl && (
+                      <a
+                        href={item.photoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex min-h-9 items-center text-sm text-link underline [overflow-wrap:anywhere]"
+                      >
+                        Photo: {item.photoUrl}
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      label="Approve"
+                      ariaLabel={`Approve ${item.itemName}`}
+                      size="sm"
+                      loading={busyId === item.id}
+                      onPress={() => run(item.id, () => approveLostFoundItem(item.id))}
+                    />
+                    <Button
+                      label="Reject"
+                      ariaLabel={`Reject ${item.itemName}`}
+                      size="sm"
+                      variant="danger"
+                      disabled={busyId === item.id}
+                      onPress={() => run(item.id, () => rejectLostFoundItem(item.id))}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </AdminLoad>
+    </>
   );
 }

@@ -1,47 +1,58 @@
 'use client';
 
-import { ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense } from 'react';
 
-import { Button, Screen } from '@/components';
+import { Button } from '@/components';
+import { AuthStep } from '@/features/auth/AuthStep';
+import { safeRedirect } from '@/lib/routing';
 import { usePrivacyStore } from '@/store/privacyStore';
+
+const POINTS = [
+  ['Your account', 'We store your email and the display name you chose.'],
+  ['Posting anonymously', 'Your name isn’t shown on anonymous reviews, questions or answers. They are still linked to your account so we can stop abuse.'],
+  ['Papers you upload', 'Anyone can view them once published, with your display name.'],
+  ['Lost & Found', 'Contact details you add are shown to signed-in students.'],
+];
 
 export default function PrivacyNoticePage() {
   return (
-    <Suspense fallback={null}>
-      <PrivacyNoticePageContent />
+    <Suspense fallback={<AuthStep title="How we use your information">{null}</AuthStep>}>
+      <PrivacyNotice />
     </Suspense>
   );
 }
 
-function PrivacyNoticePageContent() {
+function PrivacyNotice() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const redirectTo = searchParams.get('redirect');
-
-  const handleAccept = () => {
-    usePrivacyStore.getState().accept();
-    router.replace(redirectTo || '/');
-  };
+  const redirectTo = useSearchParams().get('redirect');
 
   return (
-    <Screen>
-      <div className="mx-auto flex min-h-[70vh] max-w-sm flex-col justify-center px-4">
-        <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent">
-          <ShieldCheck size={28} color="#FFFFFF" />
-        </div>
-        <h1 className="text-2xl font-bold text-foreground dark:text-foreground-dark">
-          Privacy Notice
-        </h1>
-        <p className="mt-4 text-base leading-6 text-muted dark:text-muted-dark">
-          NEDHub stores your email and name to personalize your experience. Your reviews can be
-          posted anonymously. We never sell your data. Files you upload are shared with all NED
-          students.
-        </p>
-
-        <Button label="Accept & Continue" onPress={handleAccept} className="mt-8" />
-      </div>
-    </Screen>
+    <AuthStep title="How we use your information">
+      <dl className="space-y-4">
+        {POINTS.map(([term, detail]) => (
+          <div key={term}>
+            <dt className="font-semibold text-foreground">{term}</dt>
+            <dd className="mt-0.5 leading-7 text-muted">{detail}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 leading-7 text-muted">
+        We never sell your data. Read the full{' '}
+        <Link href="/privacy-policy" className="text-link underline">
+          Privacy Policy
+        </Link>
+        .
+      </p>
+      <Button
+        label="Accept and continue"
+        className="mt-6 w-full"
+        onPress={() => {
+          usePrivacyStore.getState().accept();
+          router.replace(safeRedirect(redirectTo) ?? '/');
+        }}
+      />
+    </AuthStep>
   );
 }

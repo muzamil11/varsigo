@@ -1,48 +1,61 @@
 'use client';
 
 import { LogIn } from 'lucide-react';
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import React from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import React, { useEffect } from 'react';
 
-import { CardSkeletonList, Screen, StateMessage } from '@/components';
+import { CardSkeletonList, PageShell, Screen, SignInLink, StateMessage } from '@/components';
+import { getPostAuthRoute } from '@/lib/routing';
 import { useAuthStore } from '@/store/authStore';
+import { usePrivacyStore } from '@/store/privacyStore';
 
-/** Shared client-side auth gate for every page that requires a signed-in
- *  user (reviews, uploads, Q&A, post-login onboarding). There's no
- *  cookie-based session to check in Next.js middleware — auth state lives
- *  in a Zustand store hydrated from localStorage — so the gate runs here,
- *  matching the mobile app's own client-side-only auth model. */
+const SETUP_STEPS = ['/onboarding-name', '/privacy-notice'];
+
+/** Shows signed-in pages only to signed-in students, and sends anyone who left
+ *  sign-up half way back to the step they missed. This decides what is shown;
+ *  the Edge Functions decide what is allowed. */
 export default function GatedLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const hasHydrated = useAuthStore((s) => s.hasHydrated);
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated());
+  const router = useRouter();
+  const user = useAuthStore((s) => s.user);
+  const signedIn = useAuthStore((s) => s.isAuthenticated());
+  const ready = useAuthStore((s) => s.hasHydrated);
+  const privacyReady = usePrivacyStore((s) => s.hasHydrated);
+  const accepted = usePrivacyStore((s) => s.accepted);
 
-  // Briefly true on every load while the auth store reads localStorage —
-  // show a skeleton instead of nothing so this window is never mistaken
-  // for a blank/broken page.
-  if (!hasHydrated) {
+  const needsSetup =
+    signedIn && privacyReady && (!user?.name || !accepted) && !SETUP_STEPS.includes(pathname);
+
+  useEffect(() => {
+    if (!needsSetup) return;
+    router.replace(
+      getPostAuthRoute(user, accepted, `${window.location.pathname}${window.location.search}`),
+    );
+  }, [needsSetup, user, accepted, router]);
+
+  if (!ready || !privacyReady || needsSetup) {
     return (
       <Screen>
-        <div className="mx-auto max-w-2xl px-4 py-6">
-          <CardSkeletonList padded={false} />
-        </div>
+        <PageShell>
+          <CardSkeletonList />
+        </PageShell>
       </Screen>
     );
   }
 
-  if (!isAuthenticated) {
+  if (!signedIn) {
     return (
       <Screen>
-        <StateMessage icon={LogIn} title="Sign in to continue" subtitle="This section is only available to signed-in students." />
-        <div className="flex justify-center pb-12">
-          <Link
-            href={`/login?redirect=${encodeURIComponent(pathname)}`}
-            className="rounded-xl bg-accent px-6 py-3 text-base font-semibold text-white"
-          >
+        <StateMessage
+          icon={LogIn}
+          as="h1"
+          title="Sign in to see this page"
+          subtitle="Teacher reviews, Q&A and uploads are for signed-in students. Papers, the GPA calculator and the FAQ are open to everyone."
+        >
+          <SignInLink className="inline-flex min-h-11 items-center rounded-control bg-accent px-5 font-semibold text-white hover:bg-accent-strong">
             Sign in with Google
-          </Link>
-        </div>
+          </SignInLink>
+        </StateMessage>
       </Screen>
     );
   }

@@ -1,14 +1,14 @@
-import type { Metadata } from 'next';
 import React from 'react';
 
 import { Screen } from '@/components';
 import { GpaCalculator } from '@/features/gpa/GpaCalculator';
+import { pageMetadata } from '@/lib/metadata';
 
-export const metadata: Metadata = {
-  title: 'GPA Calculator',
-  description:
-    "Calculate your semester GPA and cumulative CGPA using NED University's official grading scale.",
-};
+export const metadata = pageMetadata({
+  title: 'GPA calculator',
+  description: 'Work out your semester GPA and new CGPA with NED University grade points.',
+  path: '/gpa-calculator',
+});
 
 export default function GpaCalculatorPage() {
   return (

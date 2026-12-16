@@ -1,4 +1,6 @@
-import { isAdminEmail } from '@/lib/admin';
+import { formatDate } from '@/lib/format';
+import { fetchPublicAuthors } from '@/lib/authors';
+import { isNotFoundError } from '@/lib/errors';
 import { sanitizeText } from '@/lib/sanitize';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
@@ -6,8 +8,8 @@ import { analyzeReviewQuality } from '@/features/teachers/quality';
 import type { AnswerItem, QuestionDetail, QuestionListItem } from './data';
 
 const QUESTION_COLUMNS =
-  'id, title, body, is_anonymous, upvote_count, answer_count, accepted_answer_id, created_at, teacher_id, paper_id, departments(name), users(name, email), teachers(name), uploads(title)';
-const ANSWER_COLUMNS = 'id, body, is_anonymous, upvote_count, created_at, users(name, email)';
+  'id, title, body, is_anonymous, upvote_count, answer_count, accepted_answer_id, created_at, teacher_id, paper_id, departments(name), teachers(name), uploads(title)';
+const ANSWER_COLUMNS = 'id, body, is_anonymous, upvote_count, created_at';
 
 interface RawQuestionRow {
   id: string;
@@ -21,7 +23,6 @@ interface RawQuestionRow {
   teacher_id: string | null;
   paper_id: string | null;
   departments: { name: string } | null;
-  users: { name: string | null; email: string | null } | null;
   teachers: { name: string } | null;
   uploads: { title: string } | null;
 }
@@ -32,36 +33,17 @@ interface RawAnswerRow {
   is_anonymous: boolean;
   upvote_count: number | null;
   created_at: string;
-  users: { name: string | null; email: string | null } | null;
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
+const ANONYMOUS = 'Anonymous student';
 
-function questionAuthor(row: Pick<RawQuestionRow, 'is_anonymous' | 'users'>): string {
-  if (row.is_anonymous) return 'Anonymous Student';
-  if (isAdminEmail(row.users?.email)) return 'Admin';
-  return row.users?.name || 'Student';
-}
-
-function answerAuthor(row: Pick<RawAnswerRow, 'is_anonymous' | 'users'>): string {
-  if (row.is_anonymous) return 'Anonymous Student';
-  if (isAdminEmail(row.users?.email)) return 'Admin';
-  return row.users?.name || 'Student';
-}
-
-function mapQuestion(row: RawQuestionRow): QuestionListItem {
+function mapQuestion(row: RawQuestionRow, authors: Map<string, string>): QuestionListItem {
   return {
     id: row.id,
     title: row.title,
     body: row.body,
     department: row.departments?.name ?? null,
-    author: questionAuthor(row),
+    author: authors.get(row.id) ?? ANONYMOUS,
     upvoteCount: row.upvote_count ?? 0,
     votedByMe: false,
     reportedByMe: false,
@@ -93,15 +75,23 @@ export async function fetchQuestions(
     if (filters.teacherId) query = query.eq('teacher_id', filters.teacherId);
     if (filters.paperId) query = query.eq('paper_id', filters.paperId);
 
-    const { data, error } = await query;
+    const authorFilters = [{ column: 'status', value: 'active' }];
+    if (filters.teacherId) authorFilters.push({ column: 'teacher_id', value: filters.teacherId });
+    if (filters.paperId) authorFilters.push({ column: 'paper_id', value: filters.paperId });
+
+    const [{ data, error }, authors] = await Promise.all([
+      query,
+      fetchPublicAuthors('questions', authorFilters),
+    ]);
     if (error) throw error;
-    const questions = ((data ?? []) as unknown as RawQuestionRow[]).map(mapQuestion);
+    const questions = ((data ?? []) as unknown as RawQuestionRow[]).map((row) =>
+      mapQuestion(row, authors),
+    );
     if (!userId || questions.length === 0) return questions;
 
-    const ids = questions.map((question) => question.id);
     const [votes, reports] = await Promise.all([
-      supabase.from('question_votes').select('question_id').eq('user_id', userId).in('question_id', ids),
-      supabase.from('question_reports').select('question_id').eq('user_id', userId).in('question_id', ids),
+      supabase.from('question_votes').select('question_id').eq('user_id', userId),
+      supabase.from('question_reports').select('question_id').eq('user_id', userId),
     ]);
     if (votes.error) throw votes.error;
     if (reports.error) throw reports.error;
@@ -118,7 +108,11 @@ export async function fetchQuestions(
   }
 }
 
-export async function fetchQuestionById(id: string, userId?: string): Promise<QuestionDetail> {
+/** Resolves to null when the question was removed, hidden or never existed. */
+export async function fetchQuestionById(
+  id: string,
+  userId?: string,
+): Promise<QuestionDetail | null> {
   try {
     const { data: questionData, error: questionError } = await supabase
       .from('questions')
@@ -126,22 +120,30 @@ export async function fetchQuestionById(id: string, userId?: string): Promise<Qu
       .eq('id', id)
       .eq('status', 'active')
       .single();
-    if (questionError) throw questionError;
+    if (questionError) {
+      if (isNotFoundError(questionError)) return null;
+      throw questionError;
+    }
 
-    const { data: answerData, error: answerError } = await supabase
-      .from('answers')
-      .select(ANSWER_COLUMNS)
-      .eq('question_id', id)
-      .eq('status', 'active')
-      .order('upvote_count', { ascending: false })
-      .order('created_at', { ascending: true });
+    const [{ data: answerData, error: answerError }, questionAuthors, answerAuthors] =
+      await Promise.all([
+        supabase
+          .from('answers')
+          .select(ANSWER_COLUMNS)
+          .eq('question_id', id)
+          .eq('status', 'active')
+          .order('upvote_count', { ascending: false })
+          .order('created_at', { ascending: true }),
+        fetchPublicAuthors('questions', [{ column: 'id', value: id }]),
+        fetchPublicAuthors('answers', [{ column: 'question_id', value: id }]),
+      ]);
     if (answerError) throw answerError;
 
-    let question = mapQuestion(questionData as unknown as RawQuestionRow);
+    let question = mapQuestion(questionData as unknown as RawQuestionRow, questionAuthors);
     const answers: AnswerItem[] = ((answerData ?? []) as unknown as RawAnswerRow[]).map((answer) => ({
       id: answer.id,
       body: answer.body,
-      author: answerAuthor(answer),
+      author: answerAuthors.get(answer.id) ?? ANONYMOUS,
       upvoteCount: answer.upvote_count ?? 0,
       votedByMe: false,
       reportedByMe: false,

@@ -1,9 +1,11 @@
 'use client';
 
-import { AlertTriangle, Check, Trash2 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { Check, SearchX, X } from 'lucide-react';
+import React, { useState } from 'react';
 
-import { Button, CardSkeletonList, StateMessage } from '@/components';
+import { Button, ConfirmDialog, ErrorNotice, SearchBar, StateMessage } from '@/components';
+import { AddNameForm } from '@/features/admin/AddNameForm';
+import { AdminUploadRow } from '@/features/admin/AdminUploadRow';
 import {
   addFolder,
   approveUpload,
@@ -15,262 +17,157 @@ import {
   rejectUpload,
   updateUpload,
 } from '@/features/admin/api';
-import { AdminUploadRow } from '@/features/admin/AdminUploadRow';
-import type { AdminDepartment, AdminFolder, AdminUpload } from '@/features/admin/data';
-import type { UpdateUploadInput } from '@/features/admin/api';
-import { useAuthStore } from '@/store/authStore';
+import type { AdminFolder, AdminUpload } from '@/features/admin/data';
+import {
+  AdminHeading,
+  AdminLoad,
+  LIST_CLASS,
+  useAdminData,
+  useRowAction,
+} from '@/features/admin/ui';
+
+const SHOWN = 20;
+
+const load = async (email: string) => {
+  const [pending, published, departments, folders] = await Promise.all([
+    fetchPendingUploads(email),
+    fetchApprovedUploads(email),
+    fetchAdminDepartments(email),
+    fetchAdminFolders(email),
+  ]);
+  return { pending, published, departments, folders };
+};
 
 export default function AdminUploadsPage() {
-  const user = useAuthStore((s) => s.user);
-  const [uploads, setUploads] = useState<AdminUpload[]>([]);
-  const [published, setPublished] = useState<AdminUpload[]>([]);
-  const [departments, setDepartments] = useState<AdminDepartment[]>([]);
-  const [folders, setFolders] = useState<AdminFolder[]>([]);
-  const [newFolderName, setNewFolderName] = useState('');
-  const [addingFolder, setAddingFolder] = useState(false);
-  const [folderError, setFolderError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [publishedLoading, setPublishedLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [publishedError, setPublishedError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = () => {
-    if (!user?.email) return;
-    setLoading(true);
-    fetchPendingUploads(user.email)
-      .then(setUploads)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
-
-  const loadPublished = () => {
-    if (!user?.email) return;
-    setPublishedLoading(true);
-    fetchApprovedUploads(user.email)
-      .then(setPublished)
-      .catch((err) => setPublishedError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setPublishedLoading(false));
-  };
-
-  const loadFolders = () => {
-    if (!user?.email) return;
-    fetchAdminFolders(user.email)
-      .then(setFolders)
-      .catch(() => setFolders([]));
-  };
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-  useEffect(load, [user?.email]);
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-  useEffect(loadPublished, [user?.email]);
-  useEffect(loadFolders, [user?.email]);
-  useEffect(() => {
-    if (!user?.email) return;
-    fetchAdminDepartments(user.email)
-      .then(setDepartments)
-      .catch(() => setDepartments([]));
-  }, [user?.email]);
-
-  const handleAddFolder = async () => {
-    if (!user?.email || newFolderName.trim().length === 0) return;
-    setAddingFolder(true);
-    setFolderError(null);
-    try {
-      await addFolder(user.email, newFolderName);
-      setNewFolderName('');
-      loadFolders();
-    } catch (err) {
-      setFolderError(err instanceof Error ? err.message : 'Could not add folder.');
-    } finally {
-      setAddingFolder(false);
-    }
-  };
-
-  const handleDeleteFolder = async (id: string) => {
-    if (!user?.email) return;
-    if (!window.confirm('Delete this folder? Papers inside it become uncategorized, not deleted.')) return;
-    try {
-      await deleteFolder(user.email, id);
-      setFolders((prev) => prev.filter((f) => f.id !== id));
-    } catch (err) {
-      setFolderError(err instanceof Error ? err.message : 'Could not delete folder.');
-    }
-  };
-
-  const handleApprove = async (id: string) => {
-    if (!user?.email) return;
-    setBusyId(id);
-    try {
-      await approveUpload(user.email, id);
-      setUploads((prev) => prev.filter((u) => u.id !== id));
-      loadPublished();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleReject = async (id: string) => {
-    if (!user?.email) return;
-    setBusyId(id);
-    try {
-      await rejectUpload(user.email, id);
-      setUploads((prev) => prev.filter((u) => u.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleDeletePublished = async (id: string) => {
-    if (!user?.email) return;
-    if (!window.confirm('Delete this paper? It will be removed from the site immediately.')) return;
-    setBusyId(id);
-    try {
-      await rejectUpload(user.email, id);
-      setPublished((prev) => prev.filter((u) => u.id !== id));
-    } catch (err) {
-      setPublishedError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleSavePending = async (id: string, input: UpdateUploadInput) => {
-    if (!user?.email) return;
-    await updateUpload(user.email, id, input);
-    setUploads((prev) =>
-      prev.map((u) =>
-        u.id === id
-          ? {
-              ...u,
-              ...input,
-              department: departments.find((d) => d.id === input.departmentId)?.name ?? null,
-              folder: folders.find((f) => f.id === input.folderId)?.name ?? null,
-            }
-          : u,
-      ),
-    );
-  };
-
-  const handleSavePublished = async (id: string, input: UpdateUploadInput) => {
-    if (!user?.email) return;
-    await updateUpload(user.email, id, input);
-    setPublished((prev) =>
-      prev.map((u) =>
-        u.id === id
-          ? {
-              ...u,
-              ...input,
-              department: departments.find((d) => d.id === input.departmentId)?.name ?? null,
-              folder: folders.find((f) => f.id === input.folderId)?.name ?? null,
-            }
-          : u,
-      ),
-    );
-  };
+  const state = useAdminData(load);
+  const { busyId, error, run } = useRowAction(state.reload);
+  const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(SHOWN);
+  const [deletingPaper, setDeletingPaper] = useState<AdminUpload | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState<AdminFolder | null>(null);
 
   return (
-    <div>
-      <h2 className="mb-3 text-base font-semibold text-foreground dark:text-foreground-dark">
-        Folders
-      </h2>
-      <p className="mb-3 text-xs text-muted dark:text-muted-dark">
-        Papers get organized into these when you edit their details below. Add one here first if
-        the subject you need doesn&apos;t exist yet.
-      </p>
-      <div className="mb-3 flex gap-2">
-        <input
-          value={newFolderName}
-          onChange={(e) => setNewFolderName(e.target.value)}
-          placeholder="New folder name (e.g. IPCV)"
-          className="h-11 flex-1 rounded-lg border border-line bg-card px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-        <Button
-          label="Add"
-          onPress={handleAddFolder}
-          loading={addingFolder}
-          disabled={newFolderName.trim().length === 0}
-        />
-      </div>
-      {folderError && (
-        <p className="mb-3 rounded-lg border border-line bg-card px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark">
-          {folderError}
-        </p>
-      )}
-      {folders.length > 0 && (
-        <div className="mb-8 flex flex-wrap gap-2">
-          {folders.map((folder) => (
-            <span
-              key={folder.id}
-              className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1.5 text-xs font-medium text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-            >
-              {folder.name}
-              <button
-                type="button"
-                onClick={() => handleDeleteFolder(folder.id)}
-                aria-label={`Delete folder ${folder.name}`}
-                className="text-muted hover:text-red-600 dark:text-muted-dark"
+    <AdminLoad state={state} what="the papers">
+      {({ pending, published, departments, folders }) => {
+        const query = search.trim().toLowerCase();
+        const results = published.filter((u) =>
+          `${u.title} ${u.subject} ${u.folder ?? ''} ${u.year ?? ''}`.toLowerCase().includes(query),
+        );
+        const row = (upload: AdminUpload, isPending: boolean) => (
+          <AdminUploadRow
+            key={upload.id}
+            upload={upload}
+            departments={departments}
+            folders={folders}
+            busy={busyId === upload.id}
+            onApprove={
+              isPending
+                ? () => run(upload.id, () => approveUpload(state.email, upload.id))
+                : undefined
+            }
+            onDelete={() => setDeletingPaper(upload)}
+            onSave={async (input) => {
+              await updateUpload(state.email, upload.id, input);
+              await state.reload();
+            }}
+          />
+        );
+
+        return (
+          <div className="space-y-10">
+            <section>
+              <AdminHeading title="Papers to check">
+                Look through every page, and set the subject before approving.
+              </AdminHeading>
+              <ErrorNotice message={error} className="mb-4" />
+              {pending.length === 0 ? (
+                <StateMessage icon={Check} title="Nothing waiting" />
+              ) : (
+                <ul className={LIST_CLASS}>{pending.map((upload) => row(upload, true))}</ul>
+              )}
+            </section>
+
+            <section>
+              <AdminHeading title="Subjects">
+                Students browse papers by these. A paper’s subject is set when you edit it.
+              </AdminHeading>
+              <AddNameForm
+                label="New subject"
+                onAdd={(name) => addFolder(state.email, name)}
+                onAdded={state.reload}
+              />
+              <ul className="flex flex-wrap gap-2">
+                {folders.map((folder) => (
+                  <li
+                    key={folder.id}
+                    className="flex items-center rounded-control border border-line bg-card pl-3 text-sm font-semibold text-foreground"
+                  >
+                    {folder.name}
+                    <button
+                      type="button"
+                      onClick={() => setDeletingFolder(folder)}
+                      aria-label={`Delete subject ${folder.name}`}
+                      className="flex h-10 w-10 items-center justify-center rounded-control text-muted hover:text-danger"
+                    >
+                      <X size={16} aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section>
+              <AdminHeading title={`Published papers (${published.length})`} />
+              <div className="mb-4 max-w-md">
+                <SearchBar value={search} onChangeText={setSearch} label="Find a published paper" />
+              </div>
+              {results.length === 0 ? (
+                <StateMessage icon={SearchX} title="No papers" />
+              ) : (
+                <ul className={LIST_CLASS}>
+                  {results.slice(0, limit).map((upload) => row(upload, false))}
+                </ul>
+              )}
+              {results.length > limit && (
+                <Button
+                  label={`Show more (${results.length - limit} left)`}
+                  variant="ghost"
+                  onPress={() => setLimit((n) => n + SHOWN)}
+                  className="mt-4"
+                />
+              )}
+            </section>
+
+            {deletingPaper && (
+              <ConfirmDialog
+                title={`Delete “${deletingPaper.title}”?`}
+                confirmLabel="Delete paper"
+                onClose={() => setDeletingPaper(null)}
+                onConfirm={async () => {
+                  await rejectUpload(state.email, deletingPaper.id);
+                  await state.reload();
+                }}
               >
-                <Trash2 size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      <h2 className="mb-3 text-base font-semibold text-foreground dark:text-foreground-dark">
-        Pending review
-      </h2>
-      {loading ? (
-        <CardSkeletonList padded={false} />
-      ) : error ? (
-        <StateMessage icon={AlertTriangle} title="Couldn't load uploads" subtitle={error} />
-      ) : uploads.length === 0 ? (
-        <StateMessage icon={Check} title="All caught up" subtitle="No pending uploads." />
-      ) : (
-        uploads.map((upload) => (
-          <AdminUploadRow
-            key={upload.id}
-            upload={upload}
-            departments={departments}
-            folders={folders}
-            busy={busyId === upload.id}
-            onApprove={() => handleApprove(upload.id)}
-            onReject={() => handleReject(upload.id)}
-            onSave={(input) => handleSavePending(upload.id, input)}
-          />
-        ))
-      )}
-
-      <h2 className="mb-3 mt-8 text-base font-semibold text-foreground dark:text-foreground-dark">
-        Published papers
-      </h2>
-      <p className="mb-3 text-xs text-muted dark:text-muted-dark">
-        Already live on /papers — edit its details or delete it to remove it from the site immediately.
-      </p>
-      {publishedLoading ? (
-        <CardSkeletonList padded={false} />
-      ) : publishedError ? (
-        <StateMessage icon={AlertTriangle} title="Couldn't load published papers" subtitle={publishedError} />
-      ) : published.length === 0 ? (
-        <StateMessage icon={Check} title="Nothing published yet" />
-      ) : (
-        published.map((upload) => (
-          <AdminUploadRow
-            key={upload.id}
-            upload={upload}
-            departments={departments}
-            folders={folders}
-            busy={busyId === upload.id}
-            onDelete={() => handleDeletePublished(upload.id)}
-            onSave={(input) => handleSavePublished(upload.id, input)}
-          />
-        ))
-      )}
-    </div>
+                It’s removed from NEDHub for good, and the student isn’t told.
+              </ConfirmDialog>
+            )}
+            {deletingFolder && (
+              <ConfirmDialog
+                title={`Delete the subject ${deletingFolder.name}?`}
+                confirmLabel="Delete subject"
+                onClose={() => setDeletingFolder(null)}
+                onConfirm={async () => {
+                  await deleteFolder(state.email, deletingFolder.id);
+                  await state.reload();
+                }}
+              >
+                Its papers stay published, but won’t belong to a subject. Its links move to Useful
+                links. Links to its page will stop working.
+              </ConfirmDialog>
+            )}
+          </div>
+        );
+      }}
+    </AdminLoad>
   );
 }

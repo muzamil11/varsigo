@@ -37,29 +37,20 @@ export const useAuthStore = create<AuthState>()(
   ),
 );
 
-// Lets pages tell "still loading from disk" apart from "loaded, and there's
-// no user" before deciding whether to redirect to login or render content.
-// `.persist` is only attached when the persist middleware could resolve a
-// storage backend — during SSR there's no `localStorage`, so this is
-// guarded rather than called unconditionally.
-useAuthStore.persist?.onFinishHydration(() => {
+// localStorage is synchronous, so persist has normally finished hydrating by
+// the time this line runs and onFinishHydration would never fire. Check first,
+// and only listen if it is still pending. Pages use `hasHydrated` to tell
+// "still reading" from "nobody is signed in"; React still hydrates with the
+// initial `false`, so server and client markup match.
+if (useAuthStore.persist?.hasHydrated()) {
   useAuthStore.setState({ hasHydrated: true });
-});
+} else {
+  useAuthStore.persist?.onFinishHydration(() => useAuthStore.setState({ hasHydrated: true }));
+}
 
-// Safety net: some browser setups (privacy/tracking-protection extensions,
-// storage-partitioning, private-browsing storage restrictions) can prevent
-// the persist hydration callback above from ever firing, which would leave
-// every gated page stuck on its loading skeleton forever. Force-resolve
-// after a short delay so the app always treats a stuck hydration as "no
-// user" rather than hanging indefinitely.
+// If storage is blocked, carry on signed out rather than loading forever.
 if (typeof window !== 'undefined') {
   setTimeout(() => {
-    if (!useAuthStore.getState().hasHydrated) {
-      console.warn(
-        '[authStore] Hydration from localStorage did not complete in time — proceeding as signed out. ' +
-          'This usually means a browser extension or privacy setting is blocking localStorage.',
-      );
-      useAuthStore.setState({ hasHydrated: true });
-    }
+    if (!useAuthStore.getState().hasHydrated) useAuthStore.setState({ hasHydrated: true });
   }, 1500);
 }

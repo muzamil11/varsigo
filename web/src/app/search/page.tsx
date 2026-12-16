@@ -1,20 +1,19 @@
-import type { Metadata } from 'next';
-import React, { Suspense } from 'react';
+import React from 'react';
 
 import { Screen } from '@/components';
 import { GlobalSearch } from '@/features/search/GlobalSearch';
+import { pageMetadata } from '@/lib/metadata';
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: 'Search',
-  description: 'Search teachers, papers, FAQ, and Q&A across NEDHub.',
-};
+  description: 'Search past papers, notes, teachers, student questions and the NED FAQ in one place.',
+  path: '/search',
+});
 
 export default function SearchPage() {
   return (
     <Screen>
-      <Suspense fallback={null}>
-        <GlobalSearch />
-      </Suspense>
+      <GlobalSearch />
     </Screen>
   );
 }

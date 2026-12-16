@@ -1,129 +1,167 @@
 'use client';
 
-import { AlertTriangle, Trash2 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { SearchX } from 'lucide-react';
+import React, { useState } from 'react';
 
-import { Button, CardSkeletonList, Combobox, StateMessage } from '@/components';
-import { addCourse, deleteCourse, fetchAdminCourses } from '@/features/admin/api';
+import {
+  Button,
+  Combobox,
+  ConfirmDialog,
+  ErrorNotice,
+  Field,
+  INPUT_CLASS,
+  SearchBar,
+  StateMessage,
+} from '@/components';
+import {
+  addCourse,
+  deleteCourse,
+  fetchAdminCourses,
+  fetchAdminDepartments,
+} from '@/features/admin/api';
 import type { AdminCourse } from '@/features/admin/data';
-import { fetchAdminDepartments } from '@/features/admin/api';
-import type { AdminDepartment } from '@/features/admin/data';
-import { useAuthStore } from '@/store/authStore';
+import {
+  AdminHeading,
+  AdminLoad,
+  LIST_CLASS,
+  useAdminData,
+  useRowAction,
+} from '@/features/admin/ui';
+import { formatCourse } from '@/features/courses/types';
+
+const load = async (email: string) => {
+  const [courses, departments] = await Promise.all([
+    fetchAdminCourses(email),
+    fetchAdminDepartments(email),
+  ]);
+  return { courses, departments };
+};
 
 export default function AdminCoursesPage() {
-  const user = useAuthStore((s) => s.user);
-  const [courses, setCourses] = useState<AdminCourse[]>([]);
-  const [departments, setDepartments] = useState<AdminDepartment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const state = useAdminData(load);
+  const { busyId, error, run } = useRowAction(state.reload);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [departmentId, setDepartmentId] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState('');
+  const [deleting, setDeleting] = useState<AdminCourse | null>(null);
+  const ready = Boolean(name.trim() && departmentId);
 
-  const load = () => {
-    if (!user?.email) return;
-    setLoading(true);
-    Promise.all([fetchAdminCourses(user.email), fetchAdminDepartments(user.email)])
-      .then(([c, d]) => {
-        setCourses(c);
-        setDepartments(d);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-  useEffect(load, [user?.email]);
-
-  const handleAdd = async () => {
-    if (!user?.email || name.trim().length === 0 || !departmentId) return;
-    setAdding(true);
-    try {
-      await addCourse({ adminEmail: user.email, name, code, departmentId });
+  const add = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ready) return;
+    void run('add', async () => {
+      await addCourse({ adminEmail: state.email, name: name.trim(), code: code.trim(), departmentId });
       setName('');
       setCode('');
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add course.');
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!user?.email) return;
-    try {
-      await deleteCourse(user.email, id);
-      setCourses((prev) => prev.filter((c) => c.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete course.');
-    }
+    });
   };
 
   return (
-    <div>
-      <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-4">
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Course name"
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark sm:col-span-2"
-        />
-        <input
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          placeholder="Code (optional)"
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-        <Combobox
-          value={departmentId}
-          onChange={setDepartmentId}
-          options={[
-            { value: '', label: 'Department' },
-            ...departments.map((d) => ({ value: d.id, label: d.name })),
-          ]}
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-      </div>
-      <Button
-        label="Add course"
-        onPress={handleAdd}
-        loading={adding}
-        disabled={name.trim().length === 0 || !departmentId}
-        className="mb-4"
-      />
-
-      {error && (
-        <p className="mb-4 rounded-lg border border-line bg-card px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark">
-          {error}
-        </p>
+    <>
+      <AdminHeading title="Courses" />
+      <AdminLoad state={state} what="the courses">
+        {({ courses, departments }) => {
+          const query = search.trim().toLowerCase();
+          const results = courses.filter((c) =>
+            `${formatCourse(c)} ${c.department ?? ''}`.toLowerCase().includes(query),
+          );
+          return (
+            <>
+              <form
+                onSubmit={add}
+                className="mb-8 space-y-4 rounded-surface border border-line bg-card p-4 sm:p-5"
+              >
+                <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,2fr)]">
+                  <Field label="Course name" required>
+                    {(props) => (
+                      <input
+                        {...props}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Code" optional>
+                    {(props) => (
+                      <input
+                        {...props}
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        placeholder="CT-504"
+                        className={INPUT_CLASS}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Department" required>
+                    {(props) => (
+                      <Combobox
+                        {...props}
+                        value={departmentId}
+                        onChange={setDepartmentId}
+                        placeholder="Choose a department"
+                        options={departments.map((d) => ({ value: d.id, label: d.name }))}
+                      />
+                    )}
+                  </Field>
+                </div>
+                <ErrorNotice message={error} />
+                <Button
+                  type="submit"
+                  label="Add course"
+                  loading={busyId === 'add'}
+                  disabled={!ready}
+                />
+              </form>
+              <div className="mb-4 max-w-md">
+                <SearchBar value={search} onChangeText={setSearch} label="Find a course" />
+              </div>
+              {results.length === 0 ? (
+                <StateMessage icon={SearchX} title="No courses" />
+              ) : (
+                <ul className={LIST_CLASS}>
+                  {results.map((course) => (
+                    <li
+                      key={course.id}
+                      className="flex min-h-14 items-center justify-between gap-4 px-4 py-2 sm:px-5"
+                    >
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-foreground">
+                          {formatCourse(course)}
+                        </span>
+                        <span className="text-sm text-muted">
+                          {course.department ?? 'No department'}
+                        </span>
+                      </span>
+                      <Button
+                        label="Delete"
+                        ariaLabel={`Delete ${formatCourse(course)}`}
+                        size="sm"
+                        variant="danger"
+                        onPress={() => setDeleting(course)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          );
+        }}
+      </AdminLoad>
+      {deleting && (
+        <ConfirmDialog
+          title={`Delete ${formatCourse(deleting)}?`}
+          confirmLabel="Delete course"
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            await deleteCourse(state.email, deleting.id);
+            await state.reload();
+          }}
+        >
+          It’s removed from every teacher who teaches it. Reviews stay, without the course name.
+        </ConfirmDialog>
       )}
-
-      {loading ? (
-        <CardSkeletonList padded={false} />
-      ) : courses.length === 0 ? (
-        <StateMessage icon={AlertTriangle} title="No courses yet" />
-      ) : (
-        courses.map((c) => (
-          <div
-            key={c.id}
-            className="mb-2 flex items-center justify-between rounded-xl border border-line bg-card px-4 py-3 dark:border-line-dark dark:bg-card-dark"
-          >
-            <span className="text-sm text-foreground dark:text-foreground-dark">
-              {c.code ? `${c.code} — ${c.name}` : c.name}{' '}
-              <span className="text-muted dark:text-muted-dark">({c.department ?? 'No department'})</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => handleDelete(c.id)}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/10 text-red-600"
-            >
-              <Trash2 size={14} />
-            </button>
-          </div>
-        ))
-      )}
-    </div>
+    </>
   );
 }

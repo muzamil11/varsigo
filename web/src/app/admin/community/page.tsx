@@ -1,103 +1,82 @@
 'use client';
 
-import { AlertTriangle, Check, EyeOff } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
+import React from 'react';
 
-import { CardSkeletonList, StateMessage } from '@/components';
-import { dismissCommunityReport, fetchReportedCommunity, hideCommunityItem } from '@/features/admin/api';
-import type { AdminCommunityReport } from '@/features/admin/data';
-import { useAuthStore } from '@/store/authStore';
+import { Badge, Button, ErrorNotice, StateMessage } from '@/components';
+import {
+  dismissCommunityReport,
+  fetchReportedCommunity,
+  hideCommunityItem,
+} from '@/features/admin/api';
+import {
+  AdminHeading,
+  AdminLoad,
+  LIST_CLASS,
+  ROW_CLASS,
+  useAdminData,
+  useRowAction,
+} from '@/features/admin/ui';
+import { plural } from '@/lib/format';
 
 export default function AdminCommunityPage() {
-  const user = useAuthStore((s) => s.user);
-  const [reports, setReports] = useState<AdminCommunityReport[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = () => {
-    if (!user?.email) return;
-    setLoading(true);
-    fetchReportedCommunity(user.email)
-      .then(setReports)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-  useEffect(load, [user?.email]);
-
-  const handleDismiss = async (report: AdminCommunityReport) => {
-    if (!user?.email) return;
-    setBusyId(report.id);
-    try {
-      await dismissCommunityReport(user.email, report);
-      setReports((prev) => prev.filter((r) => r.id !== report.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleHide = async (report: AdminCommunityReport) => {
-    if (!user?.email) return;
-    setBusyId(report.id);
-    try {
-      await hideCommunityItem(user.email, report);
-      setReports((prev) => prev.filter((r) => r.id !== report.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed.');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  if (loading) return <CardSkeletonList padded={false} />;
-  if (error) return <StateMessage icon={AlertTriangle} title="Couldn't load reports" subtitle={error} />;
-  if (reports.length === 0) {
-    return <StateMessage icon={Check} title="All caught up" subtitle="No reported Q&A content." />;
-  }
+  const state = useAdminData(fetchReportedCommunity);
+  const { busyId, error, run } = useRowAction(state.reload);
 
   return (
-    <div>
-      {reports.map((report) => (
-        <div
-          key={report.id}
-          className="mb-3 rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark"
-        >
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs font-medium uppercase text-accent">{report.kind}</p>
-              <p className="font-semibold text-foreground dark:text-foreground-dark">{report.title}</p>
-              <p className="mt-1 text-sm text-muted dark:text-muted-dark">{report.body}</p>
-              <p className="mt-2 text-xs text-muted dark:text-muted-dark">
-                Reported {report.reportedCount}x · {report.createdAt}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => handleDismiss(report)}
-                disabled={busyId === report.id}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-green-500/10 text-green-600 disabled:opacity-50"
-                title="Dismiss report"
-              >
-                <Check size={16} />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleHide(report)}
-                disabled={busyId === report.id}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/10 text-red-600 disabled:opacity-50"
-                title="Hide content"
-              >
-                <EyeOff size={16} />
-              </button>
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
+    <>
+      <AdminHeading title="Reported Q&A">
+        Keep clears the reports. Hide takes it off the site.
+      </AdminHeading>
+      <ErrorNotice message={error} className="mb-4" />
+      <AdminLoad state={state} what="the reports">
+        {(reports) =>
+          reports.length === 0 ? (
+            <StateMessage icon={Check} title="Nothing waiting" />
+          ) : (
+            <ul className={LIST_CLASS}>
+              {reports.map((report) => (
+                <li key={report.id} className={ROW_CLASS}>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge>{report.kind === 'question' ? 'Question' : 'Answer to'}</Badge>
+                      <h3 className="font-bold text-foreground">{report.title}</h3>
+                    </div>
+                    {report.body && (
+                      <p className="mt-2 whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+                        {report.body}
+                      </p>
+                    )}
+                    <p className="mt-1 text-sm text-muted">
+                      {plural(report.reportedCount, 'report')} · posted {report.createdAt}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      label="Keep"
+                      ariaLabel={`Keep ${report.kind}: ${report.title}`}
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyId === report.id}
+                      onPress={() =>
+                        run(report.id, () => dismissCommunityReport(state.email, report))
+                      }
+                    />
+                    <Button
+                      label="Hide"
+                      ariaLabel={`Hide ${report.kind}: ${report.title}`}
+                      size="sm"
+                      variant="danger"
+                      disabled={busyId === report.id}
+                      onPress={() => run(report.id, () => hideCommunityItem(state.email, report))}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </AdminLoad>
+    </>
   );
 }

@@ -27,17 +27,20 @@ export const usePrivacyStore = create<PrivacyState>()(
   ),
 );
 
-// See authStore.ts's comments above — `.persist` is undefined during SSR,
-// and the timeout is a safety net in case a browser setup prevents the
-// hydration callback from ever firing.
-usePrivacyStore.persist?.onFinishHydration(() => {
+// localStorage is synchronous, so persist has normally finished hydrating by
+// the time this line runs and onFinishHydration would never fire. Check first,
+// and only listen if it is still pending. Pages use `hasHydrated` to tell
+// "still reading" from "nobody is signed in"; React still hydrates with the
+// initial `false`, so server and client markup match.
+if (usePrivacyStore.persist?.hasHydrated()) {
   usePrivacyStore.setState({ hasHydrated: true });
-});
+} else {
+  usePrivacyStore.persist?.onFinishHydration(() => usePrivacyStore.setState({ hasHydrated: true }));
+}
 
+// If storage is blocked, carry on signed out rather than loading forever.
 if (typeof window !== 'undefined') {
   setTimeout(() => {
-    if (!usePrivacyStore.getState().hasHydrated) {
-      usePrivacyStore.setState({ hasHydrated: true });
-    }
+    if (!usePrivacyStore.getState().hasHydrated) usePrivacyStore.setState({ hasHydrated: true });
   }, 1500);
 }

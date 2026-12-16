@@ -1,21 +1,32 @@
 'use client';
 
-import React from 'react';
+import { CloudOff } from 'lucide-react';
+import React, { useEffect } from 'react';
 
-import { Button, Screen } from '@/components';
+import { ButtonLink, Screen, StateMessage } from '@/components';
 
-export default function ErrorPage({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function ErrorPage({
+  error,
+  unstable_retry,
+}: {
+  error: Error & { digest?: string };
+  unstable_retry: () => void;
+}) {
+  useEffect(() => {
+    console.error(error);
+  }, [error]);
+
   return (
     <Screen>
-      <div className="flex min-h-[60vh] flex-col items-center justify-center px-6 text-center">
-        <p className="mb-2 text-xl font-bold text-foreground dark:text-foreground-dark">
-          Something went wrong
-        </p>
-        <p className="mb-6 text-sm text-muted dark:text-muted-dark">
-          Please try again — if it keeps happening, reload the page.
-        </p>
-        <Button label="Try again" onPress={reset} />
-      </div>
+      <StateMessage
+        icon={CloudOff}
+        as="h1"
+        title="We couldn’t load this page"
+        subtitle="It may be a short outage or your connection. Nothing you’ve already submitted is lost."
+        onRetry={unstable_retry}
+      >
+        <ButtonLink href="/" label="Go to home" variant="ghost" />
+      </StateMessage>
     </Screen>
   );
 }

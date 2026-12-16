@@ -3,9 +3,7 @@ import { ImageResponse } from 'next/og';
 export const size = { width: 32, height: 32 };
 export const contentType = 'image/png';
 
-// Same graduation-cap mark used in the site header (src/components/Header.tsx),
-// on the accent-purple rounded square — replaces the default Next.js/Vercel
-// favicon with the actual NEDHub logo.
+// The header's graduation cap on the site's navy.
 export default function Icon() {
   return new ImageResponse(
     (
@@ -16,7 +14,7 @@ export default function Icon() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: '#6366F1',
+          background: '#13233f',
           borderRadius: 7,
         }}
       >

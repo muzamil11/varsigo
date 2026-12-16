@@ -1,234 +1,264 @@
 'use client';
 
-import { ArrowBigUp, MessageCircle, Plus, X } from 'lucide-react';
-import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import React, { useEffect, useState } from 'react';
+import { CloudOff, MessageCircle, Plus, SearchX, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, CardSkeletonList, Combobox, Screen, StateMessage, Switch } from '@/components';
+import {
+  AnonymousToggle,
+  Button,
+  CardSkeletonList,
+  Combobox,
+  Dialog,
+  ErrorNotice,
+  Field,
+  focusFirstError,
+  INPUT_CLASS,
+  Notice,
+  PageHeader,
+  PageShell,
+  Screen,
+  SearchBar,
+  StateMessage,
+} from '@/components';
 import { fetchDepartments } from '@/features/departments/api';
 import type { Department } from '@/features/departments/types';
-import type { QuestionListItem } from '@/features/questions/data';
-import { fetchQuestions, submitQuestion, toggleQuestionVote } from '@/features/questions/api';
+import { fetchQuestions, submitQuestion } from '@/features/questions/api';
+import { MIN_QUESTION_LENGTH, type QuestionListItem } from '@/features/questions/data';
+import { QuestionList } from '@/features/questions/QuestionList';
 import { trackEvent } from '@/lib/analytics';
+import { messageOf } from '@/lib/errors';
+import { useSearchTracking } from '@/lib/useSearchTracking';
+import { useUrlParam } from '@/lib/useUrlParam';
 import { useAuthStore } from '@/store/authStore';
 
 export default function QuestionsPage() {
-  const user = useAuthStore((s) => s.user);
-  const searchParams = useSearchParams();
-  const [questions, setQuestions] = useState<QuestionListItem[]>([]);
+  const userId = useAuthStore((s) => s.user?.id);
+  const [search, setSearch] = useUrlParam('q', { text: true });
+  useSearchTracking('questions', search);
+
+  // Teacher and paper pages link here with the form open and the subject set.
+  const [asking, setAsking] = useUrlParam('openAsk');
+  const [teacherId, setTeacherId] = useUrlParam('askTeacherId');
+  const [teacherName, setTeacherName] = useUrlParam('askTeacherName');
+  const [paperId, setPaperId] = useUrlParam('askPaperId');
+  const [paperName, setPaperName] = useUrlParam('askPaperName');
+  const about = teacherId ? teacherName || 'this teacher' : paperId ? paperName || 'this paper' : null;
+
+  const [questions, setQuestions] = useState<QuestionListItem[] | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [showForm, setShowForm] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [voteError, setVoteError] = useState<string | null>(null);
+  const [posted, setPosted] = useState(false);
+
+  // Kept here, not in the dialog, so closing it doesn't lose the draft.
+  const formRef = useRef<HTMLFormElement>(null);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(true);
-  const [askTeacherId, setAskTeacherId] = useState<string | null>(null);
-  const [askTeacherName, setAskTeacherName] = useState<string | null>(null);
-  const [askPaperId, setAskPaperId] = useState<string | null>(null);
-  const [askPaperName, setAskPaperName] = useState<string | null>(null);
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
-  const [votingIds, setVotingIds] = useState<Set<string>>(new Set());
+  const [postError, setPostError] = useState<string | null>(null);
 
-  // Arriving from a teacher's review page or a paper card's "Ask a
-  // question" link — open straight into the form with that teacher/paper
-  // pre-linked.
-  useEffect(() => {
-    if (searchParams.get('openAsk') !== '1') return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional, reading a one-time nav param
-    setShowForm(true);
-    setAskTeacherId(searchParams.get('askTeacherId'));
-    setAskTeacherName(searchParams.get('askTeacherName'));
-    setAskPaperId(searchParams.get('askPaperId'));
-    setAskPaperName(searchParams.get('askPaperName'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const load = () => {
-    if (!user) return;
-    setLoading(true);
-    setError(null);
-    fetchQuestions(user.id)
-      .then(setQuestions)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
+  const load = useCallback(async () => {
+    try {
+      setQuestions(await fetchQuestions(userId));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(messageOf(err));
+    }
+  }, [userId]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-    load();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request resolves
+    void load();
     fetchDepartments()
       .then(setDepartments)
       .catch(() => setDepartments([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [load]);
 
-  const handlePost = async () => {
-    if (!user || title.trim().length === 0) return;
+  const results = useMemo(() => {
+    const words = search.trim().toLowerCase().split(/\s+/);
+    return (questions ?? []).filter((q) => {
+      const text = [q.title, q.body, q.department, q.teacherName, q.paperTitle]
+        .join(' ')
+        .toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }, [questions, search]);
+
+  const clearSubject = () => {
+    setTeacherId('');
+    setTeacherName('');
+    setPaperId('');
+    setPaperName('');
+  };
+  const open = () => {
+    setPosted(false);
+    setAsking('1');
+  };
+
+  const post = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!userId) return;
+    if (title.trim().length < MIN_QUESTION_LENGTH) {
+      setTitleError(`Write at least ${MIN_QUESTION_LENGTH} characters so others know what you’re asking.`);
+      focusFirstError(formRef.current);
+      return;
+    }
     setPosting(true);
+    setPostError(null);
     try {
       await submitQuestion({
-        userId: user.id,
+        userId,
         title,
         body,
         departmentId: departmentId || null,
         isAnonymous,
-        teacherId: askTeacherId,
-        paperId: askPaperId,
+        teacherId: teacherId || null,
+        paperId: paperId || null,
       });
+      trackEvent('question_asked');
       setTitle('');
       setBody('');
-      setShowForm(false);
-      setAskTeacherId(null);
-      setAskTeacherName(null);
-      setAskPaperId(null);
-      setAskPaperName(null);
-      trackEvent('question_asked');
-      load();
+      clearSubject();
+      setAsking('');
+      setPosted(true);
+      void load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not post question.');
+      setPostError(messageOf(err));
     } finally {
       setPosting(false);
     }
   };
 
-  const handleVote = async (id: string) => {
-    if (votingIds.has(id)) return;
-    setVotingIds((prev) => new Set(prev).add(id));
-    try {
-      await toggleQuestionVote(id);
-      load();
-    } catch {
-      // best-effort
-    } finally {
-      setVotingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-    }
-  };
-
   return (
     <Screen>
-      <div className="mx-auto max-w-2xl px-4 py-6">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-foreground dark:text-foreground-dark">
-              Student Q&amp;A
-            </h1>
-            <p className="text-sm text-muted dark:text-muted-dark">
-              Ask and answer questions with other NED students.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowForm((v) => !v)}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-accent"
-          >
-            <Plus size={18} color="#FFFFFF" />
-          </button>
-        </div>
+      <PageShell className="max-w-[920px]">
+        <PageHeader
+          title="Student Q&A"
+          description="Ask about courses, registration, exams or campus life. Check whether it’s been answered first."
+          actions={<Button label="Ask a question" icon={Plus} onPress={open} />}
+        />
+        {posted && (
+          <Notice tone="ok" className="mb-4">
+            Your question is posted. Come back here for answers.
+          </Notice>
+        )}
+        <SearchBar value={search} onChangeText={setSearch} label="Search questions" />
+        <ErrorNotice message={voteError} className="mt-4" />
 
-        {showForm && (
-          <div className="mb-6 rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark">
-            {(askTeacherName || askPaperName) && (
-              <div className="mb-3 flex items-center justify-between rounded-lg bg-accent/10 px-3 py-2">
-                <span className="text-sm font-medium text-accent">
-                  About: {askTeacherName ?? askPaperName}
-                </span>
+        <div className="mt-6">
+          {!questions ? (
+            loadError ? (
+              <StateMessage
+                icon={CloudOff}
+                title="We couldn’t load the questions"
+                subtitle={loadError}
+                onRetry={load}
+              />
+            ) : (
+              <CardSkeletonList />
+            )
+          ) : results.length === 0 ? (
+            search.trim() ? (
+              <StateMessage
+                icon={SearchX}
+                title="No questions match"
+                subtitle="Try fewer words, or ask it yourself."
+              >
+                <Button label="Ask a question" onPress={open} />
+              </StateMessage>
+            ) : (
+              <StateMessage
+                icon={MessageCircle}
+                title="No questions yet"
+                subtitle="Ask the first one."
+              />
+            )
+          ) : (
+            <QuestionList
+              questions={results}
+              onError={setVoteError}
+              onUpdate={(next) => {
+                setVoteError(null);
+                setQuestions((list) => list?.map((q) => (q.id === next.id ? next : q)) ?? null);
+              }}
+            />
+          )}
+        </div>
+      </PageShell>
+
+      {asking && (
+        <Dialog title="Ask a question" onClose={() => setAsking('')} busy={posting}>
+          <form ref={formRef} onSubmit={post} noValidate className="space-y-5">
+            {about && (
+              <div className="flex items-center justify-between gap-3 rounded-control bg-accent-soft px-3.5 py-2">
+                <p className="min-w-0 text-sm text-foreground">
+                  About <span className="font-semibold">{about}</span>
+                </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setAskTeacherId(null);
-                    setAskTeacherName(null);
-                    setAskPaperId(null);
-                    setAskPaperName(null);
-                  }}
-                  className="text-accent"
+                  onClick={clearSubject}
+                  aria-label={`Don’t link this question to ${about}`}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-muted hover:text-foreground"
                 >
-                  <X size={14} />
+                  <X size={17} aria-hidden />
                 </button>
               </div>
             )}
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Your question"
-              className="mb-2 h-11 w-full rounded-lg border border-line bg-background px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-            />
-            <textarea
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              rows={3}
-              placeholder="Add more detail (optional)"
-              className="mb-2 w-full rounded-lg border border-line bg-background p-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-            />
-            <Combobox
-              value={departmentId}
-              onChange={setDepartmentId}
-              options={[
-                { value: '', label: 'No specific department' },
-                ...departments.map((d) => ({ value: d.id, label: d.name })),
-              ]}
-              className="mb-2 h-11 rounded-lg border border-line bg-background px-3 text-sm text-foreground dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-            />
-            <div className="mb-3 flex items-center justify-between border-t border-line pt-3 dark:border-line-dark">
-              <span className="text-sm text-foreground dark:text-foreground-dark">Post anonymously</span>
-              <Switch checked={isAnonymous} onChange={setIsAnonymous} label="Post anonymously" />
+            <Field label="Your question" error={titleError} required>
+              {(props) => (
+                <input
+                  {...props}
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setTitleError(null);
+                  }}
+                  placeholder="How do I register for an improvement exam?"
+                  className={INPUT_CLASS}
+                />
+              )}
+            </Field>
+            <Field label="More detail" optional>
+              {(props) => (
+                <textarea
+                  {...props}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  rows={4}
+                  className={INPUT_CLASS}
+                />
+              )}
+            </Field>
+            <Field label="Department" optional>
+              {(props) => (
+                <Combobox
+                  {...props}
+                  value={departmentId}
+                  onChange={setDepartmentId}
+                  options={[
+                    { value: '', label: 'Not about one department' },
+                    ...departments.map((d) => ({ value: d.id, label: d.name })),
+                  ]}
+                />
+              )}
+            </Field>
+            <AnonymousToggle checked={isAnonymous} onChange={setIsAnonymous} />
+            <ErrorNotice message={postError} />
+            <div className="flex justify-end gap-2">
+              <Button
+                label="Cancel"
+                variant="ghost"
+                onPress={() => setAsking('')}
+                disabled={posting}
+              />
+              <Button type="submit" label="Post question" loading={posting} />
             </div>
-            <Button label="Post question" onPress={handlePost} loading={posting} disabled={title.trim().length === 0} />
-          </div>
-        )}
-
-        {error && (
-          <p className="mb-4 rounded-lg border border-line bg-card px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark">
-            {error}
-          </p>
-        )}
-
-        {loading ? (
-          <CardSkeletonList padded={false} />
-        ) : questions.length === 0 ? (
-          <StateMessage icon={MessageCircle} title="No questions yet" subtitle="Be the first to ask." />
-        ) : (
-          questions.map((q) => (
-            <div
-              key={q.id}
-              className="mb-3 flex gap-3 rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark"
-            >
-              <button
-                type="button"
-                onClick={() => handleVote(q.id)}
-                disabled={votingIds.has(q.id)}
-                className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl border disabled:opacity-50 ${
-                  q.votedByMe ? 'border-accent bg-accent/10 text-accent' : 'border-line text-muted dark:border-line-dark dark:text-muted-dark'
-                }`}
-              >
-                <ArrowBigUp size={16} />
-                <span className="text-xs">{q.upvoteCount}</span>
-              </button>
-              <Link href={`/questions/${q.id}`} className="flex-1">
-                <p className="font-semibold text-foreground dark:text-foreground-dark">{q.title}</p>
-                {q.body && (
-                  <p className="mt-1 line-clamp-2 text-sm text-muted dark:text-muted-dark">{q.body}</p>
-                )}
-                {(q.teacherName || q.paperTitle) && (
-                  <span className="mt-1.5 inline-flex rounded-md bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
-                    About {q.teacherName ?? q.paperTitle}
-                  </span>
-                )}
-                <p className="mt-2 text-xs text-muted dark:text-muted-dark">
-                  {q.author} · {q.department ?? 'General'} · {q.answerCount} answer
-                  {q.answerCount === 1 ? '' : 's'} · {q.createdAt}
-                </p>
-              </Link>
-            </div>
-          ))
-        )}
-      </div>
+          </form>
+        </Dialog>
+      )}
     </Screen>
   );
 }

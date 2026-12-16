@@ -2,57 +2,105 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Colour tokens. Each one has a light value here and a dark value in `.dark`
+   below, so components use a single class (`bg-card`, `text-muted`) and never
+   a light/dark pair. `accent` is a fill behind white text; `link` is the same
+   hue tuned for text on a page or card. */
 @theme {
-  --color-background: #ffffff;
-  --color-background-dark: #0a0a0a;
-  --color-card: #f4f4f5;
-  --color-card-dark: #111111;
-  --color-accent: #6366f1;
-  --color-accent-muted: #818cf8;
-  --color-foreground: #09090b;
-  --color-foreground-dark: #fafafa;
-  --color-muted: #71717a;
-  --color-muted-dark: #a1a1aa;
-  --color-line: #e4e4e7;
-  --color-line-dark: #27272a;
+  --color-background: #f6f8fb;
+  --color-card: #ffffff;
+  --color-inset: #edf1f7;
+  --color-foreground: #101b33;
+  --color-muted: #52607a;
+  --color-line: #d9e0ec;
+  --color-control: #8592ab;
+  --color-accent: #4f46e5;
+  --color-accent-strong: #4338ca;
+  --color-accent-soft: #ebecfe;
+  --color-link: #4338ca;
+  --color-navy: #13233f;
+  --color-ok: #0b6b45;
+  --color-ok-soft: #e0f4ea;
+  --color-warn: #7d4a00;
+  --color-warn-soft: #fdf0d8;
+  --color-danger: #b01f2c;
+  --color-danger-strong: #8f1722;
+  --color-danger-soft: #fde8ea;
+  --color-star: #c77700;
+
+  --radius-control: 0.5rem;
+  --radius-surface: 0.75rem;
+}
+
+:root {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
+  --color-background: #0b1220;
+  --color-card: #121c2f;
+  --color-inset: #1a2640;
+  --color-foreground: #eef2fa;
+  --color-muted: #a5b1c8;
+  --color-line: #27344d;
+  --color-control: #6b7a96;
+  --color-accent: #5b54ea;
+  --color-accent-strong: #6d67f0;
+  --color-accent-soft: #222b55;
+  --color-link: #b3baff;
+  --color-ok: #6fdcab;
+  --color-ok-soft: #12362b;
+  --color-warn: #f5c069;
+  --color-warn-soft: #3a2b10;
+  --color-danger: #ff9ea4;
+  --color-danger-strong: #ffb8bc;
+  --color-danger-soft: #42191f;
+  --color-star: #f5b041;
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: var(--color-foreground);
+}
+
+/* Tailwind v4's Preflight leaves buttons with the browser's default cursor. */
+button:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+dialog::backdrop {
+  background: rgb(9 15 28 / 0.6);
 }
 
 @keyframes fade-in {
   from {
     opacity: 0;
   }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes slide-fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .animate-fade-in {
-  animation: fade-in 300ms ease-out both;
+  animation: fade-in 180ms ease-out both;
 }
 
-.animate-slide-fade-in {
-  animation: slide-fade-in 250ms ease-out both;
-}
-
-body {
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-}
-
-/* Tailwind v4's Preflight (unlike v3) no longer sets cursor: pointer on
-   buttons, matching the raw browser default of cursor: default — every
-   clickable button/chip/card in this app needs it set explicitly. */
-button:not(:disabled) {
-  cursor: pointer;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

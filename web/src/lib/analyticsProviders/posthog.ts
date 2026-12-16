@@ -26,6 +26,20 @@ export class PostHogProvider implements AnalyticsProvider {
       capture_pageview: false,
       capture_pageleave: true,
       disable_session_recording: true,
+      // Searches and filters live in the query string. Never send them.
+      before_send: (event) => {
+        if (event) {
+          for (const bag of [event.properties, event.$set, event.$set_once]) {
+            for (const key of Object.keys(bag ?? {})) {
+              const value = bag?.[key];
+              if (bag && /url|referrer|pathname/i.test(key) && typeof value === 'string') {
+                bag[key] = value.split(/[?#]/)[0];
+              }
+            }
+          }
+        }
+        return event;
+      },
     });
     this.ready = true;
   }

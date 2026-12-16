@@ -14,13 +14,9 @@ interface State {
 
 function ErrorFallback({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-6 dark:bg-background-dark">
-      <p className="mb-2 text-center text-xl font-bold text-foreground dark:text-foreground-dark">
-        Something went wrong
-      </p>
-      <p className="mb-6 text-center text-sm text-muted dark:text-muted-dark">
-        NEDHub ran into an unexpected error. Try again — if it keeps happening, reload the page.
-      </p>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-6 text-center">
+      <h1 className="text-2xl font-bold text-foreground">Something went wrong</h1>
+      <p className="mb-6 mt-2 text-muted">Try again. If it keeps happening, reload the page.</p>
       <Button label="Try again" onPress={onRetry} />
     </div>
   );

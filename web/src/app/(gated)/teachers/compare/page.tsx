@@ -1,44 +1,30 @@
-import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import React from 'react';
 
 import { Screen } from '@/components';
-import { CompareTeachers } from '@/features/teachers/CompareTeachers';
 import { fetchTeachersByIds } from '@/features/teachers/api';
+import { parseCompareIds } from '@/features/teachers/compare';
+import { CompareTeachers } from '@/features/teachers/CompareTeachers';
 import { MIN_COMPARE_TEACHERS } from '@/features/teachers/data';
+import { pageMetadata } from '@/lib/metadata';
 
-export const metadata: Metadata = {
-  title: 'Compare Teachers',
-  description: 'Compare NED University teachers side by side — ratings, grading, attendance and more.',
-};
+export const metadata = pageMetadata({
+  title: 'Compare teachers',
+  description: 'See NED University teachers side by side on teaching, grading, attendance and approachability.',
+  path: '/teachers/compare',
+});
 
 interface Props {
-  searchParams: Promise<{ ids?: string }>;
+  searchParams: Promise<{ ids?: string | string[] }>;
 }
 
 export default async function CompareTeachersPage({ searchParams }: Props) {
-  const { ids: idsParam } = await searchParams;
-  const ids = (idsParam ?? '')
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean);
+  const { ids } = await searchParams;
+  const teachers = await fetchTeachersByIds(parseCompareIds([ids].flat().join(',')));
 
-  // Public aggregate data only (rating/reviewCount/breakdown) — same as the
-  // Teachers list. Caught rather than left to throw, same tolerance the
-  // Teachers page has for a Supabase outage during rendering.
-  let teachers: Awaited<ReturnType<typeof fetchTeachersByIds>> = [];
-  try {
-    teachers = await fetchTeachersByIds(ids);
-  } catch {
-    teachers = [];
-  }
-
-  // Reachable only via a hand-edited or stale URL — the app's own "Compare"
-  // button always sends 2-4 valid ids. Redirects rather than rendering an
-  // inline empty state here, so CompareTeachers can assume it always has
-  // enough teachers to compare.
+  // An old link, or one with a teacher since removed: let them choose again.
   if (teachers.length < MIN_COMPARE_TEACHERS) {
-    redirect('/teachers');
+    redirect(`/teachers?compare=${teachers.map((t) => t.id).join(',') || 'on'}`);
   }
 
   return (

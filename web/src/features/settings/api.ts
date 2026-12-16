@@ -1,4 +1,6 @@
 import { isAdminEmail } from '@/lib/admin';
+import { callAdminFunction, isAdminFunctionConfigured } from '@/lib/adminFunction';
+import { isUnknownActionError } from '@/lib/edgeFunction';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import type { ModerationSettings } from './data';
 
@@ -19,29 +21,39 @@ interface RawModerationSettingsRow {
   important_links_require_approval: boolean;
 }
 
-/** Every submission function (submitReview, uploadPaper, suggestTeacher,
- *  suggestImportantLink) calls this before inserting, so a single toggle
- *  here changes future-submission behavior instantly with no code change —
- *  see admin/settings/page.tsx for the on/off switches themselves. */
+async function readSettings(): Promise<ModerationSettings> {
+  const { data, error } = await supabase
+    .from('moderation_settings')
+    .select(
+      'reviews_require_approval, uploads_require_approval, teacher_suggestions_require_approval, important_links_require_approval',
+    )
+    .eq('id', true)
+    .single();
+  if (error) throw error;
+  const row = data as RawModerationSettingsRow;
+  return {
+    reviewsRequireApproval: row.reviews_require_approval,
+    uploadsRequireApproval: row.uploads_require_approval,
+    teacherSuggestionsRequireApproval: row.teacher_suggestions_require_approval,
+    importantLinksRequireApproval: row.important_links_require_approval,
+  };
+}
+
+/** For submissions: falls back to "needs approval" if it can't be read. */
 export async function fetchModerationSettings(): Promise<ModerationSettings> {
   try {
-    const { data, error } = await supabase
-      .from('moderation_settings')
-      .select(
-        'reviews_require_approval, uploads_require_approval, teacher_suggestions_require_approval, important_links_require_approval',
-      )
-      .eq('id', true)
-      .single();
-    if (error || !data) return SAFE_DEFAULTS;
-    const row = data as RawModerationSettingsRow;
-    return {
-      reviewsRequireApproval: row.reviews_require_approval,
-      uploadsRequireApproval: row.uploads_require_approval,
-      teacherSuggestionsRequireApproval: row.teacher_suggestions_require_approval,
-      importantLinksRequireApproval: row.important_links_require_approval,
-    };
+    return await readSettings();
   } catch {
     return SAFE_DEFAULTS;
+  }
+}
+
+/** For the settings page, which must show what is stored or say it can't. */
+export async function fetchStoredModerationSettings(): Promise<ModerationSettings> {
+  try {
+    return await readSettings();
+  } catch (error) {
+    throw new Error(toFriendlyError(error));
   }
 }
 
@@ -68,6 +80,15 @@ export async function updateModerationSettings(
   }
   if (patch.importantLinksRequireApproval !== undefined) {
     dbPatch.important_links_require_approval = patch.importantLinksRequireApproval;
+  }
+  if (isAdminFunctionConfigured()) {
+    try {
+      await callAdminFunction<void>('updateModerationSettings', { settings: dbPatch });
+      return;
+    } catch (error) {
+      // An Edge Function deployed before this action existed.
+      if (!isUnknownActionError(error)) throw error;
+    }
   }
   try {
     const { error } = await supabase.from('moderation_settings').update(dbPatch).eq('id', true);

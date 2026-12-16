@@ -34,6 +34,14 @@ export const TEACHER_QUALITY_TAGS: { key: TeacherQualityKey; label: string }[] =
   { key: 'teaching', label: 'Great teaching' },
   { key: 'helpfulness', label: 'Approachable' },
 ];
+
+/** Neutral names for the same dimensions, for showing a score that may be low. */
+export const METRIC_LABELS: Record<TeacherQualityKey, string> = {
+  teaching: 'Teaching quality',
+  grading: 'Grading fairness',
+  attendance: 'Attendance leniency',
+  helpfulness: 'Approachability',
+};
 // Reviews average 1-5; 4+ reads as "students consistently say so", not one
 // generous review skewing the picture.
 export const TEACHER_QUALITY_THRESHOLD = 4;
@@ -90,16 +98,4 @@ export interface TeacherDetail extends TeacherListItem {
   /** This viewer's own reviews for this teacher that are still awaiting
    *  moderator approval — empty when logged out or once approved. */
   myPendingReviews: TeacherReview[];
-}
-
-/** A single approved review surfaced outside its teacher's own page — e.g.
- *  the homepage's "What students are saying" highlight. */
-export interface RecentReview {
-  id: string;
-  author: string;
-  teacherId: string;
-  teacherName: string;
-  comment: string;
-  rating: number;
-  createdAt: string;
 }

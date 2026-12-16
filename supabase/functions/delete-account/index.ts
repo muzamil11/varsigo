@@ -7,7 +7,10 @@ const corsHeaders = {
 
 function requiredEnv(name: string): string {
   const value = Deno.env.get(name);
-  if (!value) throw new Error(`Missing ${name}`);
+  if (!value) {
+    console.error(`Missing ${name}`);
+    throw new Error('This feature isn’t set up yet.');
+  }
   return value;
 }
 
@@ -27,9 +30,21 @@ async function getVerifiedUid(authHeader: string | null): Promise<string> {
   const data = await response.json();
   const uid = data?.users?.[0]?.localId;
   if (!response.ok || !uid) {
-    throw new Error('Not authorized.');
+    throw new Error('Invalid Firebase token.');
   }
   return uid;
+}
+
+/** Errors thrown by this file carry a message meant for the person using the
+ *  app. Anything from the database is logged and replaced with a general one. */
+function errorResponse(error: unknown): Response {
+  const own = error instanceof Error && !('code' in error);
+  if (!own) console.error(error);
+  const message = own ? error.message : 'Something went wrong on our side. Please try again in a moment.';
+  let status = own ? 400 : 500;
+  if (/^(Missing|Invalid) Firebase token/.test(message)) status = 401;
+  if (message === 'Not authorized.') status = 403;
+  return Response.json({ error: message }, { status, headers: corsHeaders });
 }
 
 Deno.serve(async (req) => {
@@ -50,9 +65,6 @@ Deno.serve(async (req) => {
 
     return Response.json({ data: null }, { headers: corsHeaders });
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : 'Account deletion failed.' },
-      { status: 401, headers: corsHeaders },
-    );
+    return errorResponse(error);
   }
 });

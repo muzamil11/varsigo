@@ -1,41 +1,42 @@
-import type { Metadata } from 'next';
+import { Link2 } from 'lucide-react';
 import React from 'react';
 
-import { PageShell, Screen } from '@/components';
+import { PageHeader, PageShell, Screen, StateMessage } from '@/components';
 import { fetchImportantLinks } from '@/features/links/api';
 import { LinksGrid } from '@/features/links/LinksGrid';
 import { SuggestLinkForm } from '@/features/links/SuggestLinkForm';
+import { isBuildTime } from '@/lib/build';
+import { pageMetadata } from '@/lib/metadata';
 
 export const revalidate = 60;
 
-export const metadata: Metadata = {
-  title: 'Important Links',
-  description: 'Useful external resources shared by NEDHub for NED University students.',
-};
+export const metadata = pageMetadata({
+  title: 'Useful links',
+  description: 'Portals, groups and shared drives that NED University students use, checked before they are listed.',
+  path: '/links',
+});
 
 export default async function LinksPage() {
-  // Best-effort — a Supabase outage shouldn't fail this page's static
-  // generation, same reasoning as page.tsx and teachers/page.tsx.
   let links: Awaited<ReturnType<typeof fetchImportantLinks>> = [];
   try {
     links = await fetchImportantLinks();
-  } catch {
-    links = [];
+  } catch (error) {
+    if (!isBuildTime()) throw error;
   }
 
   return (
     <Screen>
-      <PageShell className="py-10">
-        <h1 className="mb-1 text-3xl font-bold text-foreground dark:text-foreground-dark">
-          Important Links
-        </h1>
-        <p className="mb-5 text-sm text-muted dark:text-muted-dark">
-          Useful external resources shared by NEDHub.
-        </p>
-        <div className="mb-8">
-          <SuggestLinkForm />
-        </div>
-        <LinksGrid links={links} />
+      <PageShell>
+        <PageHeader
+          title="Useful links"
+          description="Portals, groups and shared drives other students rely on. Links for one subject are on that subject’s papers page."
+          actions={<SuggestLinkForm />}
+        />
+        {links.length > 0 ? (
+          <LinksGrid links={links} columns />
+        ) : (
+          <StateMessage icon={Link2} title="No links yet" subtitle="Know a useful one? Suggest it." />
+        )}
       </PageShell>
     </Screen>
   );

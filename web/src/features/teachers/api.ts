@@ -1,4 +1,5 @@
-import { isAdminEmail } from '@/lib/admin';
+import { formatDate } from '@/lib/format';
+import { fetchPublicAuthors } from '@/lib/authors';
 import { sanitizeText } from '@/lib/sanitize';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
 import {
@@ -6,20 +7,13 @@ import {
   callReviewFunction,
   isReportReviewFunctionConfigured,
 } from '@/lib/reviewFunction';
+import { isMissingSchemaError, isNotFoundError } from '@/lib/errors';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import { fetchModerationSettings } from '@/features/settings/api';
-import type { RecentReview, TeacherDetail, TeacherListItem, TeacherReview } from './data';
+import type { TeacherBreakdown, TeacherDetail, TeacherListItem, TeacherReview } from './data';
 import { analyzeReviewQuality } from './quality';
 
 const MAX_REVIEWS_PER_DAY = 3;
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
 
 interface RawTeacherRow {
   id: string;
@@ -47,7 +41,6 @@ interface RawReviewDetailRow {
   comment: string | null;
   is_anonymous: boolean;
   created_at: string;
-  users: { name: string | null; email: string | null } | null;
   courses: { id: string; code: string | null; name: string } | null;
 }
 
@@ -83,11 +76,23 @@ function overallOf(r: {
   return scores.reduce((a, b) => a + b, 0) / scores.length;
 }
 
-function isMissingSchemaError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return /does not exist|column .* does not exist|relationship .* could not be found|schema cache/i.test(
-    message,
-  );
+type Scores = Pick<
+  RawReviewAggRow,
+  'teaching_score' | 'grading_score' | 'attendance_score' | 'helpfulness_score'
+>;
+
+/** Per-dimension averages. 0 means nobody has rated that dimension; missing
+ *  scores are left out rather than counted as zeros. */
+export function toBreakdown(rows: Scores[]): TeacherBreakdown | null {
+  if (rows.length === 0) return null;
+  const mean = (pick: (row: Scores) => number | null) =>
+    average(rows.map(pick).filter((score): score is number => score !== null)) ?? 0;
+  return {
+    teaching: mean((r) => r.teaching_score),
+    grading: mean((r) => r.grading_score),
+    attendance: mean((r) => r.attendance_score),
+    helpfulness: mean((r) => r.helpfulness_score),
+  };
 }
 
 async function fetchCourseMapForTeachers(
@@ -143,7 +148,7 @@ async function fetchReviewRows(
   let query = supabase
     .from('reviews')
     .select(
-      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, users(name, email), courses(id, code, name)',
+      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, courses(id, code, name)',
     )
     .eq('teacher_id', teacherId)
     .eq('approved', filters.approved)
@@ -157,7 +162,7 @@ async function fetchReviewRows(
   let fallbackQuery = supabase
     .from('reviews')
     .select(
-      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, users(name, email)',
+      'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at',
     )
     .eq('teacher_id', teacherId)
     .eq('approved', filters.approved)
@@ -172,14 +177,10 @@ async function fetchReviewRows(
   }));
 }
 
-function toTeacherReview(r: RawReviewDetailRow): TeacherReview {
+function toTeacherReview(r: RawReviewDetailRow, authors: Map<string, string>): TeacherReview {
   return {
     id: r.id,
-    author: r.is_anonymous
-      ? 'Anonymous Student'
-      : isAdminEmail(r.users?.email)
-        ? 'Admin'
-        : r.users?.name || 'Anonymous Student',
+    author: authors.get(r.id) ?? 'Anonymous student',
     course: r.courses,
     comment: r.comment,
     teaching: r.teaching_score,
@@ -187,11 +188,7 @@ function toTeacherReview(r: RawReviewDetailRow): TeacherReview {
     attendance: r.attendance_score,
     // 0 for pre-helpfulness-column reviews — see RawReviewDetailRow comment.
     helpfulness: r.helpfulness_score ?? 0,
-    createdAt: new Date(r.created_at).toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    }),
+    createdAt: formatDate(r.created_at),
   };
 }
 
@@ -252,15 +249,7 @@ export async function fetchTeachers(departmentId?: string, courseId?: string): P
         reviewCount: rows.length,
         // Per-dimension averages so the Teachers page can filter on "fair
         // grading" / "lenient attendance" without a per-teacher fetch.
-        breakdown: rows.length
-          ? {
-              teaching: average(rows.map((r) => r.teaching_score)) ?? 0,
-              grading: average(rows.map((r) => r.grading_score)) ?? 0,
-              attendance: average(rows.map((r) => r.attendance_score)) ?? 0,
-              helpfulness:
-                average(rows.map((r) => r.helpfulness_score).filter((s): s is number => s !== null)) ?? 0,
-            }
-          : null,
+        breakdown: toBreakdown(rows),
       };
     });
   } catch (error) {
@@ -312,15 +301,7 @@ export async function fetchTeachersByIds(ids: string[]): Promise<TeacherListItem
           verificationStatus: t.verification_status ?? 'unverified',
           rating: average(rows.map(overallOf)),
           reviewCount: rows.length,
-          breakdown: rows.length
-            ? {
-                teaching: average(rows.map((r) => r.teaching_score)) ?? 0,
-                grading: average(rows.map((r) => r.grading_score)) ?? 0,
-                attendance: average(rows.map((r) => r.attendance_score)) ?? 0,
-                helpfulness:
-                  average(rows.map((r) => r.helpfulness_score).filter((s): s is number => s !== null)) ?? 0,
-              }
-            : null,
+          breakdown: toBreakdown(rows),
         };
         return [t.id, item];
       }),
@@ -354,14 +335,20 @@ export async function fetchTeachersForCompare(ids: string[]): Promise<TeacherDet
  *  itself, only after confirming the visitor is signed in. */
 export async function fetchTeacherPublicById(
   id: string,
-): Promise<Pick<TeacherDetail, 'id' | 'name' | 'department' | 'courses' | 'verificationStatus'>> {
+): Promise<Pick<
+  TeacherDetail,
+  'id' | 'name' | 'department' | 'courses' | 'verificationStatus'
+> | null> {
   try {
     const { data: teacherRow, error: teacherError } = await supabase
       .from('teachers')
       .select('id, name, verification_status, departments(id, name)')
       .eq('id', id)
       .single();
-    if (teacherError) throw teacherError;
+    if (teacherError) {
+      if (isNotFoundError(teacherError)) return null;
+      throw teacherError;
+    }
 
     const teacher = teacherRow as unknown as RawTeacherRow;
     const coursesByTeacher = await fetchCourseMapForTeachers([id]);
@@ -394,12 +381,13 @@ export async function fetchTeacherById(id: string, currentUserId?: string): Prom
     const teacher = teacherRow as unknown as RawTeacherRow;
     const coursesByTeacher = await fetchCourseMapForTeachers([id]);
 
-    const [rawReviews, rawMyPending] = await Promise.all([
+    const [authors, rawReviews, rawMyPending] = await Promise.all([
+      fetchPublicAuthors('reviews', [{ column: 'teacher_id', value: id }]),
       fetchReviewRows(id, { approved: true }),
       currentUserId ? fetchReviewRows(id, { approved: false, userId: currentUserId }) : Promise.resolve([]),
     ]);
-    const reviews = rawReviews.map(toTeacherReview);
-    const myPendingReviews = rawMyPending.map(toTeacherReview);
+    const reviews = rawReviews.map((r) => toTeacherReview(r, authors));
+    const myPendingReviews = rawMyPending.map((r) => toTeacherReview(r, authors));
 
     return {
       id: teacher.id,
@@ -409,68 +397,10 @@ export async function fetchTeacherById(id: string, currentUserId?: string): Prom
       verificationStatus: teacher.verification_status ?? 'unverified',
       rating: average(rawReviews.map(overallOf)),
       reviewCount: reviews.length,
-      breakdown: reviews.length
-        ? {
-            teaching: average(reviews.map((r) => r.teaching)) ?? 0,
-            grading: average(reviews.map((r) => r.grading)) ?? 0,
-            attendance: average(reviews.map((r) => r.attendance)) ?? 0,
-            helpfulness: average(reviews.map((r) => r.helpfulness)) ?? 0,
-          }
-        : null,
+      breakdown: toBreakdown(rawReviews),
       reviews,
       myPendingReviews,
     };
-  } catch (error) {
-    throw new Error(toFriendlyError(error));
-  }
-}
-
-interface RawRecentReviewRow {
-  id: string;
-  teacher_id: string;
-  teaching_score: number;
-  grading_score: number;
-  attendance_score: number;
-  // Nullable — reviews submitted before this column existed have no value.
-  helpfulness_score: number | null;
-  comment: string | null;
-  is_anonymous: boolean;
-  created_at: string;
-  teachers: { name: string } | null;
-  users: { name: string | null; email: string | null } | null;
-}
-
-/** Most recent approved reviews with real comment text, across every
- *  teacher — used for the homepage's "What students are saying"
- *  highlight, not a teacher's own page (see fetchTeacherById above). */
-export async function fetchRecentReviews(limit = 3): Promise<RecentReview[]> {
-  try {
-    const { data, error } = await supabase
-      .from('reviews')
-      .select(
-        'id, teacher_id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, teachers(name), users(name, email)',
-      )
-      .eq('approved', true)
-      .not('comment', 'is', null)
-      .order('created_at', { ascending: false })
-      .limit(limit);
-    if (error) throw error;
-
-    return ((data ?? []) as unknown as RawRecentReviewRow[])
-      .filter((r) => (r.comment ?? '').trim().length > 0)
-      .map((r) => ({
-        id: r.id,
-        author: r.is_anonymous
-          ? 'Anonymous Student'
-          : isAdminEmail(r.users?.email)
-            ? 'Admin'
-            : r.users?.name || 'Anonymous Student',
-        teacherId: r.teacher_id,
-        teacherName: r.teachers?.name ?? 'A teacher',
-        comment: (r.comment ?? '').trim(),
-        rating: Math.round(overallOf(r) * 10) / 10,
-        createdAt: formatDate(r.created_at),
-      }));
   } catch (error) {
     throw new Error(toFriendlyError(error));
   }
@@ -599,12 +529,20 @@ export async function suggestTeacher(input: SuggestTeacherInput): Promise<void> 
 
   try {
     const { teacherSuggestionsRequireApproval } = await fetchModerationSettings();
-    const { error } = await supabase.from('teacher_suggestions').insert({
-      name: sanitizeText(input.name),
-      department_id: input.departmentId,
-      suggested_by: input.userId,
-      approved: !teacherSuggestionsRequireApproval,
-    });
+    const name = sanitizeText(input.name);
+    const { error } = teacherSuggestionsRequireApproval
+      ? await supabase.from('teacher_suggestions').insert({
+          name,
+          department_id: input.departmentId,
+          suggested_by: input.userId,
+          approved: false,
+        })
+      : await supabase.from('teachers').insert({
+          name,
+          department_id: input.departmentId,
+          university: 'NED',
+          verification_status: 'unverified',
+        });
     if (error) throw error;
   } catch (error) {
     throw new Error(toFriendlyError(error));

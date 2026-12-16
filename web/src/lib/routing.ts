@@ -1,32 +1,37 @@
 import type { UserRow } from './database.types';
 
-/** Central place for "where should this user land after an auth state
- *  change" — used by login (post-Google), onboarding-name (post-save), and
- *  privacy-notice (post-accept), so they don't drift out of sync: no user ->
- *  login, no name yet -> collect it, name but no privacy acceptance yet ->
- *  show the notice once, otherwise -> wherever they were trying to go
- *  before signing in (redirectTo), or home if there wasn't one.
- *
- *  redirectTo matters because a student can hit "Sign in" from deep inside
- *  the site (a teacher's review section, the upload form, Q&A) — without
- *  carrying that destination through the login/onboarding/privacy-notice
- *  chain, they'd land back on the homepage every time and have to
- *  navigate back to what they were doing. */
+const AUTH_STEPS = ['/login', '/onboarding-name', '/privacy-notice'];
+
+/** Accepts only a path on this site. Anything else (another origin, `//host`,
+ *  a sign-in step that would loop) returns null. */
+export function safeRedirect(target: string | null | undefined): string | null {
+  if (!target || !target.startsWith('/')) return null;
+  try {
+    const base = 'https://internal.invalid';
+    const url = new URL(target, base);
+    if (url.origin !== base) return null;
+    if (AUTH_STEPS.includes(url.pathname)) return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Adds where to return to onto a sign-in step. */
+export function withRedirect(path: string, redirectTo?: string | null): string {
+  const safe = safeRedirect(redirectTo);
+  return safe && safe !== '/' ? `${path}?redirect=${encodeURIComponent(safe)}` : path;
+}
+
+/** Where someone goes next after signing in: name, then privacy notice, then
+ *  the page they came from. Each step carries that page forward. */
 export function getPostAuthRoute(
   user: UserRow | null,
   privacyAccepted: boolean,
   redirectTo?: string | null,
 ): string {
-  if (!user) return '/login';
-  if (!user.name) return '/onboarding-name';
-  if (!privacyAccepted) return '/privacy-notice';
-  return redirectTo || '/';
-}
-
-/** Appends the current path as a `redirect` query param onto an auth-chain
- *  route (login, onboarding-name, privacy-notice), so whichever step comes
- *  next can keep carrying it forward. */
-export function withRedirect(path: string, redirectTo?: string | null): string {
-  if (!redirectTo) return path;
-  return `${path}?redirect=${encodeURIComponent(redirectTo)}`;
+  if (!user) return withRedirect('/login', redirectTo);
+  if (!user.name) return withRedirect('/onboarding-name', redirectTo);
+  if (!privacyAccepted) return withRedirect('/privacy-notice', redirectTo);
+  return safeRedirect(redirectTo) ?? '/';
 }

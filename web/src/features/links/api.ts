@@ -1,4 +1,8 @@
 import { isAdminEmail } from '@/lib/admin';
+import { callAdminFunction, isAdminFunctionConfigured } from '@/lib/adminFunction';
+import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
+import { isUnknownActionError } from '@/lib/edgeFunction';
+import { formatDate } from '@/lib/format';
 import { sanitizeText } from '@/lib/sanitize';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import { fetchModerationSettings } from '@/features/settings/api';
@@ -12,6 +16,28 @@ function assertAdmin(email: string | null | undefined) {
   if (!isAdminEmail(email)) {
     throw new Error('Not authorized: admin access only.');
   }
+}
+
+/** Writes through admin-action, which checks the admin's Firebase token. Falls
+ *  back to the direct write only while the deployed function predates these
+ *  actions. */
+async function adminWrite(
+  adminEmail: string,
+  action: string,
+  payload: Record<string, unknown>,
+  direct: () => PromiseLike<{ error: unknown }>,
+): Promise<void> {
+  assertAdmin(adminEmail);
+  if (isAdminFunctionConfigured()) {
+    try {
+      await callAdminFunction<void>(action, payload);
+      return;
+    } catch (error) {
+      if (!isUnknownActionError(error)) throw error;
+    }
+  }
+  const { error } = await direct();
+  if (error) throw new Error(toFriendlyError(error));
 }
 
 function assertValidUrl(url: string) {
@@ -89,21 +115,16 @@ export interface AddImportantLinkInput {
 
 /** Admin adding a link directly — goes live immediately, no approval step. */
 export async function addImportantLink(input: AddImportantLinkInput): Promise<void> {
-  assertAdmin(input.adminEmail);
   const url = input.url.trim();
   assertValidUrl(url);
-  try {
-    const { error } = await supabase.from('important_links').insert({
-      title: sanitizeText(input.title),
-      subtitle: input.subtitle?.trim() ? sanitizeText(input.subtitle) : null,
-      url,
-      folder_id: input.folderId ?? null,
-      approved: true,
-    });
-    if (error) throw error;
-  } catch (error) {
-    throw new Error(toFriendlyError(error));
-  }
+  const title = sanitizeText(input.title);
+  const subtitle = input.subtitle?.trim() ? sanitizeText(input.subtitle) : null;
+  const folderId = input.folderId ?? null;
+  await adminWrite(input.adminEmail, 'addLink', { title, subtitle, url, folderId }, () =>
+    supabase
+      .from('important_links')
+      .insert({ title, subtitle, url, folder_id: folderId, approved: true }),
+  );
 }
 
 export interface SuggestImportantLinkInput {
@@ -114,14 +135,26 @@ export interface SuggestImportantLinkInput {
   folderId?: string | null;
 }
 
-/** Any signed-in student can suggest a link (e.g. a class WhatsApp group, or
- *  from the paper-upload screen's "share a link" mode) — inserted
- *  unapproved, only visible to admin until approved. A student never picks
- *  folderId directly; the upload screen only passes a subject hint via
- *  subtitle, same as papers (folders are admin-assigned). */
-export async function suggestImportantLink(input: SuggestImportantLinkInput): Promise<void> {
+/** Sends a student's link for review. Resolves to whether it was published
+ *  straight away, which depends on the moderation settings. */
+export async function suggestImportantLink(
+  input: SuggestImportantLinkInput,
+): Promise<{ published: boolean }> {
   const url = input.url.trim();
   assertValidUrl(url);
+  if (isCommunityFunctionConfigured()) {
+    try {
+      return await callCommunityFunction<{ published: boolean }>('submitLink', {
+        title: input.title,
+        subtitle: input.subtitle ?? null,
+        url,
+        folderId: input.folderId ?? null,
+      });
+    } catch (error) {
+      // An Edge Function deployed before this action existed.
+      if (!isUnknownActionError(error)) throw error;
+    }
+  }
   try {
     const { importantLinksRequireApproval } = await fetchModerationSettings();
     const { error } = await supabase.from('important_links').insert({
@@ -133,6 +166,7 @@ export async function suggestImportantLink(input: SuggestImportantLinkInput): Pr
       approved: !importantLinksRequireApproval,
     });
     if (error) throw error;
+    return { published: !importantLinksRequireApproval };
   } catch (error) {
     throw new Error(toFriendlyError(error));
   }
@@ -164,11 +198,7 @@ export async function fetchPendingImportantLinks(adminEmail: string): Promise<Pe
       url: row.url,
       folderId: row.folder_id,
       submittedBy: row.users?.name || row.users?.email || 'Unknown',
-      createdAt: new Date(row.created_at).toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      }),
+      createdAt: formatDate(row.created_at),
     }));
   } catch (error) {
     throw new Error(toFriendlyError(error));
@@ -176,46 +206,25 @@ export async function fetchPendingImportantLinks(adminEmail: string): Promise<Pe
 }
 
 export async function approveImportantLink(adminEmail: string, linkId: string): Promise<void> {
-  assertAdmin(adminEmail);
-  try {
-    const { error } = await supabase
-      .from('important_links')
-      .update({ approved: true })
-      .eq('id', linkId);
-    if (error) throw error;
-  } catch (error) {
-    throw new Error(toFriendlyError(error));
-  }
+  await adminWrite(adminEmail, 'approveLink', { linkId }, () =>
+    supabase.from('important_links').update({ approved: true }).eq('id', linkId),
+  );
 }
 
-/** Assigns (or clears, with folderId null) which subject folder a link
- *  belongs to — used by admin to sort a pending/approved link onto its
- *  Papers folder page, same two-step pattern as uploads.folder_id. */
+/** Moves a link to a subject's page, or back to Useful links with null. */
 export async function updateImportantLinkFolder(
   adminEmail: string,
   linkId: string,
   folderId: string | null,
 ): Promise<void> {
-  assertAdmin(adminEmail);
-  try {
-    const { error } = await supabase
-      .from('important_links')
-      .update({ folder_id: folderId })
-      .eq('id', linkId);
-    if (error) throw error;
-  } catch (error) {
-    throw new Error(toFriendlyError(error));
-  }
+  await adminWrite(adminEmail, 'setLinkFolder', { linkId, folderId }, () =>
+    supabase.from('important_links').update({ folder_id: folderId }).eq('id', linkId),
+  );
 }
 
-/** Deletes a link outright — used by admin both to reject a pending
- *  suggestion and to remove an already-approved link. */
+/** Rejects a suggestion, or removes a published link. */
 export async function deleteImportantLink(adminEmail: string, linkId: string): Promise<void> {
-  assertAdmin(adminEmail);
-  try {
-    const { error } = await supabase.from('important_links').delete().eq('id', linkId);
-    if (error) throw error;
-  } catch (error) {
-    throw new Error(toFriendlyError(error));
-  }
+  await adminWrite(adminEmail, 'deleteLink', { linkId }, () =>
+    supabase.from('important_links').delete().eq('id', linkId),
+  );
 }

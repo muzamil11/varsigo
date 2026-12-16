@@ -1,3 +1,4 @@
+import { formatDate } from '@/lib/format';
 import { callAdminFunction } from '@/lib/adminFunction';
 import { callCommunityFunction } from '@/lib/communityFunction';
 import type { LostFoundInput, LostFoundItem, LostFoundKind } from './data';
@@ -15,14 +16,6 @@ interface RawLostFoundRow {
   email: string;
   photo_url: string | null;
   created_at: string;
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
 }
 
 function mapItem(row: RawLostFoundRow): LostFoundItem {

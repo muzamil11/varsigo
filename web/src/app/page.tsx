@@ -1,432 +1,170 @@
 import {
-  BookOpen,
   Calculator,
-  CheckCircle2,
-  ExternalLink,
+  ChevronRight,
   FileText,
-  GraduationCap,
   HelpCircle,
-  Link2,
   MessageCircle,
+  PackageSearch,
   Search,
-  ShieldCheck,
-  Sparkles,
-  Star,
-  UploadCloud,
+  Upload,
   Users,
 } from 'lucide-react';
+import Form from 'next/form';
 import Link from 'next/link';
 import React from 'react';
 
-import { OrgBadge, PageShell, Screen } from '@/components';
+import { APP_CONTAINER_CLASS, ButtonLink, PageShell, Screen, SectionHeading } from '@/components';
 import { FAQS } from '@/features/faq/data';
 import { fetchImportantLinks } from '@/features/links/api';
+import { LinksGrid } from '@/features/links/LinksGrid';
 import { fetchPapers } from '@/features/papers/api';
-import { getPaperFileType, PAPER_KIND_LABELS } from '@/features/papers/data';
+import { PAPER_KIND_LABELS } from '@/features/papers/data';
+import { isBuildTime } from '@/lib/build';
 
-// Shorter than the old 300s — this page also shows the Important Links
-// preview, which should catch up soon after admin adds/approves a link
-// instead of staying stale for 5 min.
 export const revalidate = 60;
 
-const RECENT_PAPERS_COUNT = 3;
-const MIN_PAPERS_TO_SHOW = 2;
-
-const HOME_LINKS_COUNT = 3;
-
-const STATS = [
-  { label: 'CSIT MS courses', value: '40+' },
-  { label: 'Teachers mapped', value: '60+' },
-  { label: 'Moderated content', value: '100%' },
+const TASKS = [
+  { href: '/papers', icon: FileText, title: 'Past papers', detail: 'View and download, no sign-in' },
+  { href: '/teachers', icon: Users, title: 'Teacher reviews', detail: 'Ratings by course and department' },
+  { href: '/questions', icon: MessageCircle, title: 'Q&A', detail: 'Ask other NED students' },
+  { href: '/gpa-calculator', icon: Calculator, title: 'GPA calculator', detail: 'Semester GPA and new CGPA' },
+  { href: '/lost-found', icon: PackageSearch, title: 'Lost & Found', detail: 'Report or look for an item' },
+  { href: '/faq', icon: HelpCircle, title: 'FAQ', detail: 'Admissions, results, transcripts' },
 ];
 
-const FEATURES = [
-  {
-    href: '/teachers',
-    icon: Star,
-    title: 'Teacher Reviews',
-    description: 'Find teachers by name, department, or course before choosing who to review.',
-  },
-  {
-    href: '/papers',
-    icon: FileText,
-    title: 'Past Papers & Notes',
-    description: 'Sign in to browse approved papers, download files, and upload your own.',
-  },
-  {
-    href: '/lost-found',
-    icon: Search,
-    title: 'Lost & Found',
-    description: 'Report lost or found items with admin approval and signed-in contact access.',
-  },
-  {
-    href: '/faq',
-    icon: HelpCircle,
-    title: 'University FAQ',
-    description: 'Quick answers for admission, exams, documents, fees, and university processes.',
-  },
-  {
-    href: '/questions',
-    icon: MessageCircle,
-    title: 'Student Q&A',
-    description: 'Ask campus questions and help other students with practical answers.',
-  },
-  {
-    href: '/gpa-calculator',
-    icon: Calculator,
-    title: 'GPA Calculator',
-    description: "Work out your semester GPA and cumulative CGPA on NED's official grading scale.",
-  },
-];
+// The ones current students run into, not admissions.
+const COMMON_QUESTIONS = ['gen17', 'gen9', 'gen15', 'gen11'].flatMap(
+  (id) => FAQS.find((faq) => faq.id === id) ?? [],
+);
 
-const JOURNEY = [
-  {
-    icon: Search,
-    title: 'Find what you need',
-    description: 'Search teachers, courses, FAQs, and signed-in paper resources from one platform.',
-  },
-  {
-    icon: GraduationCap,
-    title: 'Make better choices',
-    description: 'Use course-linked teacher context and moderated resources to reduce guesswork.',
-  },
-  {
-    icon: UploadCloud,
-    title: 'Contribute safely',
-    description: 'Reviews, uploads, and reports go through moderation before public visibility.',
-  },
-];
-
-const TRUST_POINTS = [
-  'Google sign-in',
-  'Admin moderation',
-  'Course-aware reviews',
-  'NED-focused data',
-];
-
-const QUICK_FAQS = FAQS.slice(0, 4);
+async function loadHome() {
+  try {
+    const [papers, links] = await Promise.all([fetchPapers(), fetchImportantLinks()]);
+    return { papers: papers.slice(0, 5), links: links.slice(0, 4) };
+  } catch (error) {
+    if (!isBuildTime()) throw error;
+    return { papers: [], links: [] };
+  }
+}
 
 export default async function HomePage() {
-  // Best-effort — an outage here shouldn't fail this page's static
-  // generation, same reasoning as papers/page.tsx.
-  let recentPapers: Awaited<ReturnType<typeof fetchPapers>> = [];
-  try {
-    recentPapers = (await fetchPapers()).slice(0, RECENT_PAPERS_COUNT);
-  } catch {
-    recentPapers = [];
-  }
-
-  let importantLinks: Awaited<ReturnType<typeof fetchImportantLinks>> = [];
-  try {
-    importantLinks = await fetchImportantLinks();
-  } catch {
-    importantLinks = [];
-  }
-  const homeLinks = importantLinks.slice(0, HOME_LINKS_COUNT);
+  const { papers, links } = await loadHome();
 
   return (
     <Screen>
-      <PageShell className="py-10">
-        <section className="rounded-2xl border border-line bg-card px-5 py-10 dark:border-line-dark dark:bg-card-dark sm:px-8 lg:px-12">
-          <div className="max-w-4xl">
-            <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-white">
-              <GraduationCap size={28} />
+      <section className="bg-navy text-white">
+        <div className={`${APP_CONTAINER_CLASS} pb-16 pt-10 sm:pb-20 sm:pt-14`}>
+          <h1 className="max-w-3xl text-3xl font-bold leading-tight tracking-tight sm:text-5xl sm:leading-[1.1]">
+            Papers, teacher reviews and answers from NED students
+          </h1>
+          <Form action="/search" role="search" className="mt-6 flex max-w-2xl gap-2 sm:mt-8">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                size={19}
+                className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#52607a]"
+                aria-hidden
+              />
+              <input
+                type="search"
+                name="q"
+                aria-label="Search NEDHub"
+                placeholder="Course, teacher or topic"
+                className="h-13 w-full rounded-control bg-white pl-11 pr-3 text-base text-[#101b33] placeholder:text-[#52607a] focus-visible:outline-white"
+              />
             </div>
-            <OrgBadge variant="full" className="mb-6" />
-            <h1 className="text-4xl font-bold tracking-tight text-foreground dark:text-foreground-dark sm:text-5xl">
-              Teacher reviews, papers, and campus answers in one place
-            </h1>
-            <p className="mt-4 max-w-3xl text-base leading-7 text-muted dark:text-muted-dark sm:text-lg">
-              NEDHub helps students find course-linked teacher context, approved study resources,
-              and practical FAQ answers without digging through scattered links.
-            </p>
-            <Link
-              href="/search"
-              className="mt-6 flex h-12 max-w-xl items-center gap-2.5 rounded-full border border-line bg-background px-4 text-sm text-muted dark:border-line-dark dark:bg-background-dark dark:text-muted-dark"
+            <button
+              type="submit"
+              className="h-13 shrink-0 rounded-control bg-accent px-5 font-semibold text-white hover:bg-accent-strong focus-visible:outline-white"
             >
-              <Search size={16} />
-              Search teachers, papers, FAQs, questions…
-            </Link>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link
-                href="/teachers"
-                className="inline-flex items-center gap-2 rounded-xl bg-accent px-6 py-3 text-base font-semibold text-white"
-              >
-                <Users size={18} />
-                Browse Teachers
-              </Link>
-              <Link
-                href="/papers"
-                className="inline-flex items-center gap-2 rounded-xl border border-line px-6 py-3 text-base font-semibold text-foreground dark:border-line-dark dark:text-foreground-dark"
-              >
-                <FileText size={18} />
-                Find Papers
-              </Link>
-            </div>
-          </div>
+              Search
+            </button>
+          </Form>
+        </div>
+      </section>
 
-          <div className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {STATS.map((stat) => (
-              <div
-                key={stat.label}
-                className="rounded-xl border border-line bg-background p-4 text-center dark:border-line-dark dark:bg-background-dark"
-              >
-                <p className="text-2xl font-bold text-foreground dark:text-foreground-dark">
-                  {stat.value}
-                </p>
-                <p className="mt-1 text-xs text-muted dark:text-muted-dark">{stat.label}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="mt-12">
-          <div className="mb-5 flex items-end justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-                Student tools
-              </p>
-              <h2 className="mt-2 text-2xl font-bold text-foreground dark:text-foreground-dark">
-                Everything important stays easy to find
-              </h2>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {FEATURES.map((feature) => (
-              <Link
-                key={feature.href}
-                href={feature.href}
-                className="rounded-2xl border border-line bg-card p-5 transition-transform duration-150 hover:-translate-y-0.5 dark:border-line-dark dark:bg-card-dark"
-              >
-                <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-accent/10">
-                  <feature.icon size={21} className="text-accent" />
-                </div>
-                <h3 className="text-base font-semibold text-foreground dark:text-foreground-dark">
-                  {feature.title}
-                </h3>
-                <p className="mt-2 text-sm leading-6 text-muted dark:text-muted-dark">
-                  {feature.description}
-                </p>
-              </Link>
-            ))}
-          </div>
-        </section>
-
-        {homeLinks.length > 0 && (
-          <section className="mt-12">
-            <div className="mb-5 flex items-end justify-between gap-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-                  Quick access
-                </p>
-                <h2 className="mt-2 text-2xl font-bold text-foreground dark:text-foreground-dark">
-                  Important Links
-                </h2>
-              </div>
-              <Link href="/links" className="text-sm font-semibold text-accent">
-                View all
-              </Link>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {homeLinks.map((link) => (
-                <a
-                  key={link.id}
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-card p-5 transition-transform duration-150 hover:-translate-y-0.5 dark:border-line-dark dark:bg-card-dark"
+      <PageShell className="!pt-0">
+        <nav aria-label="Popular tasks" className="-mt-9 sm:-mt-10">
+          <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-surface border border-line bg-line lg:grid-cols-3">
+            {TASKS.map((task) => (
+              <li key={task.href} className="bg-card">
+                <Link
+                  href={task.href}
+                  className="flex h-full flex-col gap-2 p-4 -outline-offset-2 hover:bg-inset sm:flex-row sm:items-center sm:gap-4 sm:p-5"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent/10">
-                      <Link2 size={20} className="text-accent" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold text-foreground dark:text-foreground-dark">
-                        {link.title}
-                      </p>
-                      {link.subtitle && (
-                        <p className="mt-0.5 text-xs text-muted dark:text-muted-dark">
-                          {link.subtitle}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <ExternalLink size={16} className="shrink-0 text-muted dark:text-muted-dark" />
-                </a>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {recentPapers.length >= MIN_PAPERS_TO_SHOW && (
-          <section className="mt-12">
-            <div className="mb-5 flex items-end justify-between gap-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-                  Study resources
-                </p>
-                <h2 className="mt-2 text-2xl font-bold text-foreground dark:text-foreground-dark">
-                  Recently shared papers
-                </h2>
-              </div>
-              <Link href="/papers" className="text-sm font-semibold text-accent">
-                Browse all
-              </Link>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {recentPapers.map((paper) => {
-                const isImage = getPaperFileType(paper.fileUrl) === 'image';
-                return (
-                  <Link
-                    key={paper.id}
-                    href="/papers"
-                    className="overflow-hidden rounded-2xl border border-line bg-card transition-transform duration-150 hover:-translate-y-0.5 dark:border-line-dark dark:bg-card-dark"
-                  >
-                    <div className="relative h-36 w-full overflow-hidden bg-accent/5">
-                      {isImage ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- previewing an arbitrary uploaded file, not worth Next/Image's static-size config here
-                        <img
-                          src={paper.fileUrl}
-                          alt=""
-                          loading="lazy"
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-accent/15 to-accent/5">
-                          <FileText size={36} className="text-accent/50" />
-                        </div>
-                      )}
-                      <span className="absolute right-2 top-2 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
-                        {PAPER_KIND_LABELS[paper.kind]}
-                      </span>
-                    </div>
-                    <div className="p-5">
-                      <p className="line-clamp-2 text-sm font-semibold text-foreground dark:text-foreground-dark">
-                        {paper.title}
-                      </p>
-                      <p className="mt-1 text-xs text-muted dark:text-muted-dark">
-                        {[paper.department, paper.year].filter(Boolean).join(' · ')}
-                      </p>
-                      <p className="mt-4 text-xs font-medium text-muted dark:text-muted-dark">
-                        Shared by {paper.uploaderName}
-                      </p>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        <section className="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="rounded-2xl border border-line bg-card p-6 dark:border-line-dark dark:bg-card-dark">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-              Student journey
-            </p>
-            <h2 className="mt-2 text-2xl font-bold text-foreground dark:text-foreground-dark">
-              From confusion to a clear next step
-            </h2>
-            <div className="mt-6 space-y-4">
-              {JOURNEY.map((item, index) => (
-                <div key={item.title} className="flex gap-4">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent/10">
-                    <item.icon size={20} className="text-accent" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-foreground dark:text-foreground-dark">
-                      {index + 1}. {item.title}
-                    </p>
-                    <p className="mt-1 text-sm leading-6 text-muted dark:text-muted-dark">
-                      {item.description}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-line bg-card p-6 dark:border-line-dark dark:bg-card-dark">
-            <div className="mb-5 flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/10">
-                <ShieldCheck size={21} className="text-accent" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-foreground dark:text-foreground-dark">
-                  Trust and clarity
-                </h2>
-                <p className="text-sm text-muted dark:text-muted-dark">
-                  Users should always know what happens next.
-                </p>
-              </div>
-            </div>
-            <div className="space-y-3">
-              {TRUST_POINTS.map((point) => (
-                <div
-                  key={point}
-                  className="flex items-center gap-3 rounded-xl border border-line bg-background px-3 py-3 dark:border-line-dark dark:bg-background-dark"
-                >
-                  <CheckCircle2 size={18} className="text-accent" />
-                  <span className="text-sm font-medium text-foreground dark:text-foreground-dark">
-                    {point}
+                  <task.icon size={22} className="shrink-0 text-link" aria-hidden />
+                  <span className="min-w-0">
+                    <span className="block font-bold text-foreground">{task.title}</span>
+                    <span className="mt-0.5 block text-sm leading-5 text-muted">{task.detail}</span>
                   </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section className="mt-12 rounded-2xl border border-line bg-card p-6 dark:border-line-dark dark:bg-card-dark">
-          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-                Quick help
-              </p>
-              <h2 className="mt-2 text-2xl font-bold text-foreground dark:text-foreground-dark">
-                Common questions should not feel hidden
-              </h2>
-            </div>
-            <Link href="/faq" className="text-sm font-semibold text-accent">
-              Open FAQ
-            </Link>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {QUICK_FAQS.map((faq) => (
-              <Link
-                key={faq.id}
-                href={`/faq?category=${encodeURIComponent(faq.category)}`}
-                className="flex items-center justify-between rounded-xl border border-line bg-background px-4 py-3 text-sm font-medium text-foreground dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-              >
-                {faq.question}
-                <Sparkles size={16} className="text-accent" />
-              </Link>
+                </Link>
+              </li>
             ))}
-          </div>
-        </section>
+          </ul>
+        </nav>
 
-        <section className="mt-12 rounded-2xl border border-accent/30 bg-accent/10 p-7 text-center">
-          <BookOpen className="mx-auto text-accent" size={28} />
-          <h2 className="mt-3 text-2xl font-bold text-foreground dark:text-foreground-dark">
-            Help build a cleaner NED resource library
-          </h2>
-          <p className="mx-auto mt-2 max-w-2xl text-sm leading-6 text-muted dark:text-muted-dark">
-            Upload useful papers, review teachers with course context, and report anything that
-            needs moderation. Some areas require Google sign-in so the platform stays accountable.
-          </p>
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <Link
-              href="/papers/upload"
-              className="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white"
-            >
-              Upload a Paper
-            </Link>
-            <Link
-              href="/questions"
-              className="rounded-xl border border-line px-5 py-2.5 text-sm font-semibold text-foreground dark:border-line-dark dark:text-foreground-dark"
-            >
-              Ask a Question
-            </Link>
+        <div className="mt-12 grid gap-12 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <section>
+            <SectionHeading title="Recently added papers" href="/papers" linkLabel="All papers" />
+            {papers.length === 0 ? (
+              <p className="text-muted">
+                New papers will be listed here.{' '}
+                <Link href="/papers/upload" className="text-link underline">
+                  Share one
+                </Link>{' '}
+                to get started.
+              </p>
+            ) : (
+              <ul className="divide-y divide-line overflow-hidden rounded-surface border border-line bg-card">
+                {papers.map((paper) => (
+                  <li key={paper.id}>
+                    <Link
+                      href={`/papers?q=${encodeURIComponent(paper.title)}`}
+                      className="flex items-center gap-3 px-4 py-3.5 -outline-offset-2 hover:bg-inset sm:px-5"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold text-foreground">{paper.title}</span>
+                        <span className="mt-0.5 block text-sm text-muted">
+                          {[PAPER_KIND_LABELS[paper.kind], paper.department, paper.createdAt]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      </span>
+                      <ChevronRight size={18} className="shrink-0 text-muted" aria-hidden />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-surface bg-accent-soft px-5 py-4">
+              <p className="text-foreground">Have a paper the next batch could use?</p>
+              <ButtonLink href="/papers/upload" icon={Upload} label="Upload a paper" size="sm" />
+            </div>
+          </section>
+
+          <div className="space-y-12">
+            {links.length > 0 && (
+              <section>
+                <SectionHeading title="Useful links" href="/links" linkLabel="All links" />
+                <LinksGrid links={links} />
+              </section>
+            )}
+            <section>
+              <SectionHeading title="Common questions" href="/faq" linkLabel="All FAQs" />
+              <ul className="space-y-1">
+                {COMMON_QUESTIONS.map((faq) => (
+                  <li key={faq.id}>
+                    <Link
+                      href={`/faq#${faq.id}`}
+                      className="flex min-h-11 items-center py-1.5 leading-6 text-link hover:underline"
+                    >
+                      {faq.question}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
           </div>
-        </section>
+        </div>
       </PageShell>
     </Screen>
   );

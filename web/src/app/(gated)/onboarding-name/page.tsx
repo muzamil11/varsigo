@@ -1,87 +1,85 @@
 'use client';
 
-import { User } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense, useState } from 'react';
 
-import { Button, Screen } from '@/components';
+import { Button, ErrorNotice, Field, INPUT_CLASS } from '@/components';
 import { updateUserName } from '@/features/auth/api';
-import { getPostAuthRoute, withRedirect } from '@/lib/routing';
+import { AuthStep } from '@/features/auth/AuthStep';
+import { messageOf } from '@/lib/errors';
+import { getPostAuthRoute } from '@/lib/routing';
 import { useAuthStore } from '@/store/authStore';
 import { usePrivacyStore } from '@/store/privacyStore';
 
+const MAX_NAME_LENGTH = 60;
+
 export default function OnboardingNamePage() {
   return (
-    <Suspense fallback={null}>
-      <OnboardingNamePageContent />
+    <Suspense fallback={<AuthStep title="Choose your display name">{null}</AuthStep>}>
+      <NameForm />
     </Suspense>
   );
 }
 
-function OnboardingNamePageContent() {
+/** First-time setup, and where "Edit display name" in the account menu goes. */
+function NameForm() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const redirectTo = searchParams.get('redirect');
+  const redirectTo = useSearchParams().get('redirect');
   const user = useAuthStore((s) => s.user);
-  const [name, setName] = useState('');
+  const [editing] = useState(Boolean(user?.name));
+  const [name, setName] = useState(user?.name ?? '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleContinue = async () => {
+  const save = async (event: React.FormEvent) => {
+    event.preventDefault();
     const trimmed = name.trim();
-    if (trimmed.length === 0 || !user) return;
-
+    if (!trimmed || !user) return;
     setLoading(true);
     setError(null);
     try {
       const updated = await updateUserName(user.id, trimmed);
       useAuthStore.getState().updateUser(updated);
-      const nextRoute = getPostAuthRoute(updated, usePrivacyStore.getState().accepted, redirectTo);
-      // See login/page.tsx's comment — keep the spinner through the
-      // navigation instead of resetting it first.
-      router.replace(nextRoute === '/privacy-notice' ? withRedirect(nextRoute, redirectTo) : nextRoute);
+      router.replace(getPostAuthRoute(updated, usePrivacyStore.getState().accepted, redirectTo));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Try again.');
+      setError(messageOf(err));
       setLoading(false);
     }
   };
 
   return (
-    <Screen>
-      <div className="mx-auto flex min-h-[70vh] max-w-sm flex-col justify-center px-4">
-        <div className="mb-10">
-          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent">
-            <User size={28} color="#FFFFFF" />
-          </div>
-          <h1 className="text-2xl font-bold text-foreground dark:text-foreground-dark">
-            What&apos;s your name?
-          </h1>
-          <p className="mt-2 text-base text-muted dark:text-muted-dark">
-            This is how you&apos;ll appear on reviews you post publicly.
-          </p>
+    <AuthStep
+      title={editing ? 'Edit your display name' : 'Choose your display name'}
+      description="Shown on papers you share, and on reviews, questions and answers you don’t post anonymously."
+    >
+      <form onSubmit={save} className="space-y-5">
+        <Field
+          label="Display name"
+          hint={editing ? 'Changing it also updates what you’ve already posted under your name.' : undefined}
+          required
+        >
+          {(props) => (
+            <input
+              {...props}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={MAX_NAME_LENGTH}
+              autoComplete="name"
+              className={INPUT_CLASS}
+            />
+          )}
+        </Field>
+        <ErrorNotice message={error} />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="submit"
+            label={editing ? 'Save name' : 'Continue'}
+            loading={loading}
+            disabled={!name.trim()}
+          />
+          {editing && <Button label="Cancel" variant="ghost" onPress={() => router.back()} />}
         </div>
-
-        {error && (
-          <p className="mb-4 rounded-lg border border-line bg-card px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark">
-            {error}
-          </p>
-        )}
-
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Ali Khan"
-          autoFocus
-          className="mb-6 h-14 rounded-xl border border-line bg-card px-4 text-lg text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-
-        <Button
-          label="Continue"
-          onPress={handleContinue}
-          loading={loading}
-          disabled={name.trim().length === 0}
-        />
-      </div>
-    </Screen>
+      </form>
+    </AuthStep>
   );
 }

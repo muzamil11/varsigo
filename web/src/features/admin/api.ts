@@ -1,6 +1,9 @@
+import { formatDate } from '@/lib/format';
 import { isAdminEmail } from '@/lib/admin';
+import { fetchPublicAuthors } from '@/lib/authors';
 import { callAdminFunction, isAdminFunctionConfigured } from '@/lib/adminFunction';
 import { sanitizeText } from '@/lib/sanitize';
+import { isMissingSchemaError } from '@/lib/errors';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import type { PaperKind } from '@/features/papers/data';
 import type {
@@ -25,21 +28,6 @@ function assertAdmin(email: string | null | undefined) {
   }
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
-function isMissingSchemaError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return /does not exist|column .* does not exist|relationship .* could not be found|schema cache/i.test(
-    message,
-  );
-}
-
 interface RawPendingReviewRow {
   id: string;
   teaching_score: number;
@@ -54,32 +42,37 @@ interface RawPendingReviewRow {
   created_at: string;
   teachers: { name: string } | null;
   courses: { code: string | null; name: string } | null;
-  users: { email: string } | null;
+  approved: boolean;
 }
 
 function formatAdminCourse(course: { code: string | null; name: string }): string {
   return course.code ? `${course.code} - ${course.name}` : course.name;
 }
 
+/** Reviews waiting for a decision: new ones, and published ones that students
+ *  have reported. Anonymous authors stay anonymous here too. */
 export async function fetchPendingReviews(adminEmail: string): Promise<AdminReview[]> {
   assertAdmin(adminEmail);
   try {
-    const primary = await supabase
+    const [authors, primary] = await Promise.all([
+      fetchPublicAuthors('reviews', []),
+      supabase
       .from('reviews')
       .select(
-        'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, quality_flags, moderation_priority, reported, is_anonymous, created_at, teachers(name), courses(code, name), users(email)',
+        'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, quality_flags, moderation_priority, reported, approved, is_anonymous, created_at, teachers(name), courses(code, name)',
       )
-      .eq('approved', false)
+      .or('approved.eq.false,reported.eq.true')
       .order('reported', { ascending: false })
       .order('moderation_priority', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false }),
+    ]);
     let data = primary.data as unknown[] | null;
     let error = primary.error;
     if (error && isMissingSchemaError(error)) {
       const fallback = await supabase
         .from('reviews')
         .select(
-          'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, is_anonymous, created_at, teachers(name), users(email)',
+          'id, teaching_score, grading_score, attendance_score, helpfulness_score, comment, approved, is_anonymous, created_at, teachers(name)',
         )
         .eq('approved', false)
         .order('created_at', { ascending: false });
@@ -100,7 +93,8 @@ export async function fetchPendingReviews(adminEmail: string): Promise<AdminRevi
       qualityFlags: r.quality_flags ?? [],
       moderationPriority: r.moderation_priority ?? 0,
       reported: Boolean(r.reported),
-      submittedBy: r.is_anonymous ? 'Anonymous' : (r.users?.email ?? 'Anonymous'),
+      approved: r.approved,
+      submittedBy: authors.get(r.id) ?? 'Anonymous student',
       createdAt: formatDate(r.created_at),
     }));
   } catch (error) {
@@ -108,13 +102,17 @@ export async function fetchPendingReviews(adminEmail: string): Promise<AdminRevi
   }
 }
 
+/** Publishes a review, or keeps a reported one. Either way its reports are
+ *  settled. */
 export async function approveReview(adminEmail: string, reviewId: string): Promise<void> {
   assertAdmin(adminEmail);
   if (isAdminFunctionConfigured()) {
     return callAdminFunction<void>('approveReview', { reviewId });
   }
   try {
-    const { error } = await supabase.from('reviews').update({ approved: true }).eq('id', reviewId);
+    const { error } = await supabase.from('reviews')
+      .update({ approved: true, reported: false, reported_count: 0, moderation_priority: 0 })
+      .eq('id', reviewId);
     if (error) throw error;
   } catch (error) {
     throw new Error(toFriendlyError(error));
@@ -329,7 +327,10 @@ export async function fetchAdminStats(adminEmail: string): Promise<AdminStats> {
       supabase.from('courses').select('id', { count: 'exact', head: true }),
       supabase.from('reviews').select('id', { count: 'exact', head: true }).eq('approved', true),
       supabase.from('uploads').select('id', { count: 'exact', head: true }).eq('approved', true),
-      supabase.from('reviews').select('id', { count: 'exact', head: true }).eq('approved', false),
+      supabase
+        .from('reviews')
+        .select('id', { count: 'exact', head: true })
+        .or('approved.eq.false,reported.eq.true'),
       supabase.from('uploads').select('id', { count: 'exact', head: true }).eq('approved', false),
       supabase.from('teacher_suggestions').select('id', { count: 'exact', head: true }).eq('approved', false),
     ]);
@@ -349,7 +350,7 @@ export async function fetchAdminStats(adminEmail: string): Promise<AdminStats> {
       throw courses.error;
     }
 
-    const [reportedQuestions, reportedAnswers] = await Promise.all([
+    const [reportedQuestions, reportedAnswers, links, lostFound] = await Promise.all([
       supabase
         .from('questions')
         .select('id', { count: 'exact', head: true })
@@ -360,6 +361,9 @@ export async function fetchAdminStats(adminEmail: string): Promise<AdminStats> {
         .select('id', { count: 'exact', head: true })
         .eq('reported', true)
         .eq('status', 'active'),
+      supabase.from('important_links').select('id', { count: 'exact', head: true }).eq('approved', false),
+      // Not readable by the browser directly; a failure shows as unknown.
+      callAdminFunction<unknown[]>('listPendingLostFound').catch(() => null),
     ]);
     const communityReports =
       (reportedQuestions.error && isMissingSchemaError(reportedQuestions.error)
@@ -385,6 +389,8 @@ export async function fetchAdminStats(adminEmail: string): Promise<AdminStats> {
       pendingUploads: pendingUploads.count ?? 0,
       pendingTeacherSuggestions: pendingSuggestions.count ?? 0,
       pendingCommunityReports: communityReports,
+      pendingLinks: links.error ? null : (links.count ?? 0),
+      pendingLostFound: lostFound ? lostFound.length : null,
     };
   } catch (error) {
     throw new Error(toFriendlyError(error));

@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
+import { friendlyMessage } from './errors';
+
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -29,16 +31,10 @@ export const supabase = createClient(
 
 export const PAPERS_BUCKET = 'papers';
 
-/** Friendly text for the try/catch blocks scattered across the data layer. */
+/** Wording for failures in the data layer. See friendlyMessage for the rules. */
 export function toFriendlyError(error: unknown): string {
   if (!isSupabaseConfigured) {
-    return 'Backend is not configured yet. Add your Supabase keys to .env.local.';
+    return 'NEDHub’s data isn’t available right now. Please try again later.';
   }
-  if (error instanceof Error) {
-    if (/network|fetch/i.test(error.message)) {
-      return 'Network error — check your connection and try again.';
-    }
-    return error.message;
-  }
-  return 'Something went wrong. Please try again.';
+  return friendlyMessage(error);
 }

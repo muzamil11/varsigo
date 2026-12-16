@@ -1,4 +1,5 @@
-import { isAdminEmail } from '@/lib/admin';
+import { formatDate } from '@/lib/format';
+import { uploaderLabel } from '@/lib/authors';
 import { callCommunityFunction, isCommunityFunctionConfigured } from '@/lib/communityFunction';
 import { sanitizeText } from '@/lib/sanitize';
 import { PAPERS_BUCKET, supabase, toFriendlyError } from '@/lib/supabase';
@@ -16,7 +17,8 @@ interface RawUploadRow {
   created_at: string;
   folder_id: string | null;
   departments: { name: string } | null;
-  users: { name: string | null; email: string | null } | null;
+  user_id: string | null;
+  users: { name: string | null } | null;
   paper_folders: { name: string } | null;
 }
 
@@ -31,14 +33,6 @@ export interface PaperFilters {
   year?: number;
   kind?: PaperKind;
   folderId?: string;
-}
-
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
 }
 
 export async function fetchPaperFolders(): Promise<PaperFolder[]> {
@@ -56,7 +50,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
     let query = supabase
       .from('uploads')
       .select(
-        'id, title, subject, year, type, file_url, file_urls, created_at, folder_id, departments(name), users(name, email), paper_folders(name)',
+        'id, title, subject, year, type, file_url, file_urls, created_at, folder_id, departments(name), user_id, users(name), paper_folders(name)',
       )
       .eq('approved', true)
       .order('created_at', { ascending: false });
@@ -70,7 +64,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
     if (error) throw error;
 
     const rows = (data ?? []) as unknown as RawUploadRow[];
-    const questionCounts = await fetchQuestionCountsByPaper(rows.map((u) => u.id));
+    const [questionCounts, uploader] = await Promise.all([fetchQuestionCounts(), uploaderLabel()]);
 
     return rows.map((u) => ({
       id: u.id,
@@ -81,7 +75,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
       kind: u.type,
       fileUrl: u.file_url,
       fileUrls: u.file_urls?.length ? u.file_urls : [u.file_url],
-      uploaderName: isAdminEmail(u.users?.email) ? 'Admin' : (u.users?.name ?? 'Anonymous'),
+      uploaderName: uploader(u.user_id, u.users?.name),
       createdAt: formatDate(u.created_at),
       questionCount: questionCounts.get(u.id) ?? 0,
       folderId: u.folder_id,
@@ -92,23 +86,19 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
   }
 }
 
-/** Papers have no comment section — "ask a question about this paper" (see
- *  the paper card's question-count chip) is how students discuss one, so the
- *  list needs a per-paper count of the questions already linked to it. */
-async function fetchQuestionCountsByPaper(paperIds: string[]): Promise<Map<string, number>> {
+/** How many open questions link to each paper. Extra detail only, so a failure
+ *  here never hides the papers themselves. */
+async function fetchQuestionCounts(): Promise<Map<string, number>> {
   const counts = new Map<string, number>();
-  if (paperIds.length === 0) return counts;
-
   const { data, error } = await supabase
     .from('questions')
     .select('paper_id')
     .eq('status', 'active')
-    .in('paper_id', paperIds);
+    .not('paper_id', 'is', null);
   if (error) return counts;
 
-  for (const row of (data ?? []) as { paper_id: string | null }[]) {
-    if (!row.paper_id) continue;
-    counts.set(row.paper_id, (counts.get(row.paper_id) ?? 0) + 1);
+  for (const { paper_id } of (data ?? []) as { paper_id: string }[]) {
+    counts.set(paper_id, (counts.get(paper_id) ?? 0) + 1);
   }
   return counts;
 }
@@ -193,8 +183,8 @@ function contentTypeForFile(fileName: string): string | null {
  *  directly (no base64 round-trip needed here, unlike React Native's
  *  fetch().blob() bug), so this is simpler than the mobile equivalent. */
 export function validateUploadFiles(files: File[]): string | null {
-  if (files.length === 0) return 'Choose at least one image.';
-  if (files.length > MAX_IMAGE_PAGES) return `Choose at most ${MAX_IMAGE_PAGES} files.`;
+  if (files.length === 0) return 'Choose at least one photo.';
+  if (files.length > MAX_IMAGE_PAGES) return `You can upload up to ${MAX_IMAGE_PAGES} pages at once.`;
 
   let total = 0;
   for (const file of files) {
@@ -212,10 +202,9 @@ export function validateUploadFiles(files: File[]): string | null {
   return null;
 }
 
-/** Uploads the file(s) to the "papers" storage bucket, then inserts the
- *  metadata row with approved: false — it appears in Papers only after
- *  moderation. */
-export async function uploadPaper(input: UploadPaperInput): Promise<void> {
+/** Uploads the files, then records the paper. Resolves to whether it was
+ *  published straight away; normally it waits for an admin. */
+export async function uploadPaper(input: UploadPaperInput): Promise<{ published: boolean }> {
   const uploadedPaths: string[] = [];
   try {
     const validationError = validateUploadFiles(input.files);
@@ -254,7 +243,7 @@ export async function uploadPaper(input: UploadPaperInput): Promise<void> {
     }
 
     if (isCommunityFunctionConfigured()) {
-      await callCommunityFunction<void>('submitPaperUpload', {
+      const result = await callCommunityFunction<{ published?: boolean } | null>('submitPaperUpload', {
         title: input.title,
         subject: input.subject,
         departmentId: input.departmentId,
@@ -264,6 +253,7 @@ export async function uploadPaper(input: UploadPaperInput): Promise<void> {
         fileUrls: uploadedUrls,
         folderId: input.folderId ?? null,
       });
+      return { published: result?.published ?? false };
     } else {
       const { uploadsRequireApproval } = await fetchModerationSettings();
       const { error: insertError } = await supabase.from('uploads').insert({
@@ -279,6 +269,7 @@ export async function uploadPaper(input: UploadPaperInput): Promise<void> {
         approved: !uploadsRequireApproval,
       });
       if (insertError) throw insertError;
+      return { published: !uploadsRequireApproval };
     }
   } catch (error) {
     await removeUploadedFiles(uploadedPaths);

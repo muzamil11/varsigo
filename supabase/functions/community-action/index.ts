@@ -7,7 +7,10 @@ const corsHeaders = {
 
 function requiredEnv(name: string): string {
   const value = Deno.env.get(name);
-  if (!value) throw new Error(`Missing ${name}`);
+  if (!value) {
+    console.error(`Missing ${name}`);
+    throw new Error('This feature isn’t set up yet.');
+  }
   return value;
 }
 
@@ -95,6 +98,16 @@ function optionalUrl(input: unknown): string | null {
   }
 }
 
+function webUrl(input: unknown): string {
+  try {
+    const url = new URL(String(input ?? '').trim());
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url.toString();
+  } catch {
+    // Falls through to the message below.
+  }
+  throw new Error('Enter a valid web address.');
+}
+
 async function getVerifiedIdentity(authHeader: string | null): Promise<VerifiedIdentity> {
   const token = authHeader?.replace(/^Bearer\s+/i, '');
   if (!token) throw new Error('Missing Firebase token.');
@@ -111,7 +124,7 @@ async function getVerifiedIdentity(authHeader: string | null): Promise<VerifiedI
   const data = await response.json();
   const uid = data?.users?.[0]?.localId;
   const email = data?.users?.[0]?.email;
-  if (!response.ok || !uid || !email) throw new Error('Not authorized.');
+  if (!response.ok || !uid || !email) throw new Error('Invalid Firebase token.');
   return { uid, email };
 }
 
@@ -184,6 +197,18 @@ function validateUploadFiles(files: UploadFileRequest[]): void {
     const size = Number(file.size ?? 0);
     if (size > MAX_IMAGE_BYTES) throw new Error(`"${file.name}" is too large.`);
   }
+}
+
+/** Errors thrown by this file carry a message meant for the person using the
+ *  app. Anything from the database is logged and replaced with a general one. */
+function errorResponse(error: unknown): Response {
+  const own = error instanceof Error && !('code' in error);
+  if (!own) console.error(error);
+  const message = own ? error.message : 'Something went wrong on our side. Please try again in a moment.';
+  let status = own ? 400 : 500;
+  if (/^(Missing|Invalid) Firebase token/.test(message)) status = 401;
+  if (message === 'Not authorized.') status = 403;
+  return Response.json({ error: message }, { status, headers: corsHeaders });
 }
 
 Deno.serve(async (req) => {
@@ -264,12 +289,21 @@ Deno.serve(async (req) => {
         supabase,
         'teacher_suggestions_require_approval',
       );
-      const { error } = await supabase.from('teacher_suggestions').insert({
-        name,
-        department_id: departmentId,
-        suggested_by: userId,
-        approved: !teacherSuggestionsRequireApproval,
-      });
+      // Students only ever see the teachers table, so without approval the
+      // teacher goes straight there.
+      const { error } = teacherSuggestionsRequireApproval
+        ? await supabase.from('teacher_suggestions').insert({
+            name,
+            department_id: departmentId,
+            suggested_by: userId,
+            approved: false,
+          })
+        : await supabase.from('teachers').insert({
+            name,
+            department_id: departmentId,
+            university: 'NED',
+            verification_status: 'unverified',
+          });
       if (error) throw error;
 
       return Response.json({ data: null }, { headers: corsHeaders });
@@ -359,7 +393,32 @@ Deno.serve(async (req) => {
       });
       if (error) throw error;
 
-      return Response.json({ data: null }, { headers: corsHeaders });
+      return Response.json(
+        { data: { published: !uploadsRequireApproval } },
+        { headers: corsHeaders },
+      );
+    }
+
+    if (action === 'submitLink') {
+      const title = sanitizeText(payload.title);
+      const url = webUrl(payload.url);
+      if (!title) throw new Error('Title is required.');
+
+      const linksRequireApproval = await requiresApproval(
+        supabase,
+        'important_links_require_approval',
+      );
+      const { error } = await supabase.from('important_links').insert({
+        title,
+        subtitle: sanitizeText(payload.subtitle) || null,
+        url,
+        user_id: userId,
+        folder_id: payload.folderId ?? null,
+        approved: !linksRequireApproval,
+      });
+      if (error) throw error;
+
+      return Response.json({ data: { published: !linksRequireApproval } }, { headers: corsHeaders });
     }
 
     if (action === 'listLostFoundItems') {
@@ -517,9 +576,6 @@ Deno.serve(async (req) => {
 
     throw new Error(`Unknown community action: ${action}`);
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : 'Community action failed.' },
-      { status: 401, headers: corsHeaders },
-    );
+    return errorResponse(error);
   }
 });

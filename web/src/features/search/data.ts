@@ -1,5 +1,5 @@
 import type { FaqItem } from '@/features/faq/data';
-import type { Paper } from '@/features/papers/data';
+import { matchesPaper, type Paper } from '@/features/papers/data';
 import type { QuestionListItem } from '@/features/questions/data';
 import type { TeacherListItem } from '@/features/teachers/data';
 
@@ -20,12 +20,13 @@ export const SEARCH_CATEGORY_LABELS: Record<SearchResultCategory, string> = {
   question: 'Q&A',
 };
 
-function normalize(value: string): string {
-  return value.trim().toLowerCase();
-}
-
+/** Every word has to appear, in any order. */
 function matches(haystack: string, query: string): boolean {
-  return normalize(haystack).includes(normalize(query));
+  const text = haystack.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
 }
 
 /** Teachers aren't linked to a per-course detail page elsewhere in the
@@ -48,23 +49,20 @@ export function searchTeachers(teachers: TeacherListItem[], query: string): Sear
     }));
 }
 
-/** Papers have no standalone detail page (they open in a preview modal on
- *  the Papers/folder page itself) — the closest stable link is the
- *  paper's own folder, or the main Papers list for uncategorized ones. */
+/** Papers have no page of their own, so a result opens the papers list
+ *  filtered to that title. */
 export function searchPapers(papers: Paper[], query: string): SearchResult[] {
   return papers
-    .filter((p) => matches(`${p.title} ${p.subject} ${p.department ?? ''}`, query))
+    .filter((p) => matchesPaper(p, query))
     .map((p) => ({
       category: 'paper',
       id: p.id,
       title: p.title,
-      subtitle: p.folderName ? `${p.subject} · ${p.folderName}` : p.subject,
-      href: p.folderId ? `/papers/folder/${p.folderId}` : '/papers',
+      subtitle: [p.subject, p.year, p.department].filter(Boolean).join(' · '),
+      href: `/papers?q=${encodeURIComponent(p.title)}`,
     }));
 }
 
-/** FAQ items don't have their own URL/anchor (FaqAccordion is pure client
- *  state, no deep link) — results point at /faq itself. */
 export function searchFaqs(faqs: FaqItem[], query: string): SearchResult[] {
   return faqs
     .filter((f) => matches(`${f.question} ${f.answer}`, query))
@@ -73,7 +71,7 @@ export function searchFaqs(faqs: FaqItem[], query: string): SearchResult[] {
       id: f.id,
       title: f.question,
       subtitle: f.category,
-      href: '/faq',
+      href: `/faq#${f.id}`,
     }));
 }
 

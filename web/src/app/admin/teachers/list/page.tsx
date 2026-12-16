@@ -1,9 +1,18 @@
 'use client';
 
-import { AlertTriangle, Check, Trash2, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { SearchX } from 'lucide-react';
+import React, { useState } from 'react';
 
-import { Button, CardSkeletonList, Combobox, StateMessage } from '@/components';
+import {
+  Button,
+  Combobox,
+  ConfirmDialog,
+  ErrorNotice,
+  Field,
+  INPUT_CLASS,
+  SearchBar,
+  StateMessage,
+} from '@/components';
 import {
   addTeacher,
   approveTeacherSuggestion,
@@ -15,280 +24,258 @@ import {
   fetchPendingTeacherSuggestions,
   rejectTeacherSuggestion,
 } from '@/features/admin/api';
-import type { AdminCourse, AdminDepartment, AdminTeacher, TeacherSuggestion } from '@/features/admin/data';
-import { useAuthStore } from '@/store/authStore';
+import type { AdminCourse, AdminDepartment, AdminTeacher } from '@/features/admin/data';
+import {
+  AdminHeading,
+  AdminLoad,
+  LIST_CLASS,
+  ROW_CLASS,
+  useAdminData,
+  useRowAction,
+} from '@/features/admin/ui';
+import { formatCourse } from '@/features/courses/types';
+
+const load = async (email: string) => {
+  const [teachers, departments, courses, suggestions] = await Promise.all([
+    fetchAdminTeachers(email),
+    fetchAdminDepartments(email),
+    fetchAdminCourses(email),
+    fetchPendingTeacherSuggestions(email),
+  ]);
+  return { teachers, departments, courses, suggestions };
+};
 
 export default function AdminTeachersListPage() {
-  const user = useAuthStore((s) => s.user);
-  const [teachers, setTeachers] = useState<AdminTeacher[]>([]);
-  const [departments, setDepartments] = useState<AdminDepartment[]>([]);
-  const [courses, setCourses] = useState<AdminCourse[]>([]);
-  const [suggestions, setSuggestions] = useState<TeacherSuggestion[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const [name, setName] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
-  const [adding, setAdding] = useState(false);
-  const [assignCourseId, setAssignCourseId] = useState<Record<string, string>>({});
-
-  const coursesForNewTeacher = departmentId
-    ? courses.filter((c) => c.departmentId === departmentId)
-    : [];
-
-  const toggleSelectedCourse = (courseId: string) => {
-    setSelectedCourseIds((prev) =>
-      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [...prev, courseId],
-    );
-  };
-
-  const load = () => {
-    if (!user?.email) return;
-    setLoading(true);
-    Promise.all([
-      fetchAdminTeachers(user.email),
-      fetchAdminDepartments(user.email),
-      fetchAdminCourses(user.email),
-      fetchPendingTeacherSuggestions(user.email),
-    ])
-      .then(([t, d, c, s]) => {
-        setTeachers(t);
-        setDepartments(d);
-        setCourses(c);
-        setSuggestions(s);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load.'))
-      .finally(() => setLoading(false));
-  };
-
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional load-on-mount
-  useEffect(load, [user?.email]);
-
-  const handleAdd = async () => {
-    if (!user?.email || name.trim().length === 0 || !departmentId) return;
-    setAdding(true);
-    try {
-      await addTeacher({ adminEmail: user.email, name, departmentId, courseIds: selectedCourseIds });
-      setName('');
-      setSelectedCourseIds([]);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add teacher.');
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!user?.email) return;
-    try {
-      await deleteTeacher(user.email, id);
-      setTeachers((prev) => prev.filter((t) => t.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete teacher.');
-    }
-  };
-
-  const handleAssign = async (teacherId: string) => {
-    const courseId = assignCourseId[teacherId];
-    if (!user?.email || !courseId) return;
-    try {
-      await assignTeacherCourse(user.email, teacherId, courseId);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not assign course.');
-    }
-  };
-
-  const handleApproveSuggestion = async (suggestion: TeacherSuggestion) => {
-    if (!user?.email) return;
-    try {
-      await approveTeacherSuggestion(user.email, suggestion);
-      setSuggestions((prev) => prev.filter((s) => s.id !== suggestion.id));
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not approve suggestion.');
-    }
-  };
-
-  const handleRejectSuggestion = async (id: string) => {
-    if (!user?.email) return;
-    try {
-      await rejectTeacherSuggestion(user.email, id);
-      setSuggestions((prev) => prev.filter((s) => s.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not reject suggestion.');
-    }
-  };
-
-  if (loading) return <CardSkeletonList padded={false} />;
+  const state = useAdminData(load);
+  const { busyId, error, run } = useRowAction(state.reload);
+  const [search, setSearch] = useState('');
+  const [deleting, setDeleting] = useState<AdminTeacher | null>(null);
 
   return (
-    <div>
-      {error && (
-        <p className="mb-4 rounded-lg border border-line bg-card px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark">
-          {error}
-        </p>
-      )}
+    <AdminLoad state={state} what="the teachers">
+      {({ teachers, departments, courses, suggestions }) => {
+        const query = search.trim().toLowerCase();
+        const results = teachers.filter((t) =>
+          `${t.name} ${t.department ?? ''}`.toLowerCase().includes(query),
+        );
+        return (
+          <div className="space-y-10">
+            <ErrorNotice message={error} />
+            {suggestions.length > 0 && (
+              <section>
+                <AdminHeading title="Suggested by students" />
+                <ul className={LIST_CLASS}>
+                  {suggestions.map((suggestion) => (
+                    <li key={suggestion.id} className={ROW_CLASS}>
+                      <div>
+                        <h3 className="font-bold text-foreground">{suggestion.name}</h3>
+                        <p className="text-sm text-muted">
+                          {suggestion.departmentName ?? 'No department'} · from{' '}
+                          {suggestion.suggestedBy}, {suggestion.createdAt}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        <Button
+                          label="Approve"
+                          ariaLabel={`Approve ${suggestion.name}`}
+                          size="sm"
+                          loading={busyId === suggestion.id}
+                          onPress={() =>
+                            run(suggestion.id, () =>
+                              approveTeacherSuggestion(state.email, suggestion),
+                            )
+                          }
+                        />
+                        <Button
+                          label="Reject"
+                          ariaLabel={`Reject ${suggestion.name}`}
+                          size="sm"
+                          variant="danger"
+                          disabled={busyId === suggestion.id}
+                          onPress={() =>
+                            run(suggestion.id, () =>
+                              rejectTeacherSuggestion(state.email, suggestion.id),
+                            )
+                          }
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
-      {suggestions.length > 0 && (
-        <div className="mb-6">
-          <h2 className="mb-2 text-base font-semibold text-foreground dark:text-foreground-dark">
-            Pending suggestions
-          </h2>
-          {suggestions.map((s) => (
-            <div
-              key={s.id}
-              className="mb-2 flex items-center justify-between rounded-xl border border-line bg-card px-4 py-3 dark:border-line-dark dark:bg-card-dark"
-            >
-              <div>
-                <p className="text-sm text-foreground dark:text-foreground-dark">{s.name}</p>
-                <p className="text-xs text-muted dark:text-muted-dark">
-                  {s.departmentName ?? 'No department'} · suggested by {s.suggestedBy}
-                </p>
+            <AddTeacher
+              email={state.email}
+              departments={departments}
+              courses={courses}
+              onAdded={state.reload}
+            />
+
+            <section>
+              <AdminHeading title={`Teachers (${teachers.length})`} />
+              <div className="mb-4 max-w-md">
+                <SearchBar value={search} onChangeText={setSearch} label="Find a teacher" />
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleApproveSuggestion(s)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-green-500/10 text-green-600"
-                >
-                  <Check size={14} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRejectSuggestion(s.id)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/10 text-red-600"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            </div>
-          ))}
+              {results.length === 0 ? (
+                <StateMessage icon={SearchX} title="No teachers" />
+              ) : (
+                <ul className={LIST_CLASS}>
+                  {results.map((teacher) => {
+                    const assignable = courses.filter(
+                      (c) =>
+                        c.departmentId === teacher.departmentId &&
+                        !teacher.courses.some((assigned) => assigned.id === c.id),
+                    );
+                    return (
+                      <li key={teacher.id} className={ROW_CLASS}>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-bold text-foreground">{teacher.name}</h3>
+                          <p className="text-sm leading-6 text-muted">
+                            {teacher.department ?? 'No department'} ·{' '}
+                            {teacher.courses.map(formatCourse).join(', ') || 'No courses'}
+                          </p>
+                          {teacher.departmentId && assignable.length > 0 && (
+                            <Combobox
+                              label={`Add a course to ${teacher.name}`}
+                              value=""
+                              onChange={(courseId) =>
+                                run(teacher.id, () =>
+                                  assignTeacherCourse(state.email, teacher.id, courseId),
+                                )
+                              }
+                              disabled={busyId === teacher.id}
+                              placeholder="Add a course…"
+                              options={assignable.map((c) => ({
+                                value: c.id,
+                                label: formatCourse(c),
+                              }))}
+                              containerClassName="mt-3 max-w-sm"
+                            />
+                          )}
+                        </div>
+                        <Button
+                          label="Delete"
+                          ariaLabel={`Delete ${teacher.name}`}
+                          size="sm"
+                          variant="danger"
+                          onPress={() => setDeleting(teacher)}
+                          className="self-start"
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {deleting && (
+              <ConfirmDialog
+                title={`Delete ${deleting.name}?`}
+                confirmLabel="Delete teacher and reviews"
+                onClose={() => setDeleting(null)}
+                onConfirm={async () => {
+                  await deleteTeacher(state.email, deleting.id);
+                  await state.reload();
+                }}
+              >
+                Every student review of this teacher is deleted too. This can’t be undone.
+              </ConfirmDialog>
+            )}
+          </div>
+        );
+      }}
+    </AdminLoad>
+  );
+}
+
+function AddTeacher({
+  email,
+  departments,
+  courses,
+  onAdded,
+}: {
+  email: string;
+  departments: AdminDepartment[];
+  courses: AdminCourse[];
+  onAdded: () => Promise<void>;
+}) {
+  const [name, setName] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
+  const [courseIds, setCourseIds] = useState<string[]>([]);
+  const { busyId, error, run } = useRowAction(onAdded);
+  const options = courses.filter((c) => c.departmentId === departmentId);
+  const ready = Boolean(name.trim() && departmentId);
+
+  const add = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!ready) return;
+    void run('add', async () => {
+      await addTeacher({ adminEmail: email, name: name.trim(), departmentId, courseIds });
+      setName('');
+      setCourseIds([]);
+    });
+  };
+
+  return (
+    <section>
+      <AdminHeading title="Add a teacher" />
+      <form onSubmit={add} className="space-y-4 rounded-surface border border-line bg-card p-4 sm:p-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Name" required>
+            {(props) => (
+              <input
+                {...props}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            )}
+          </Field>
+          <Field label="Department" required>
+            {(props) => (
+              <Combobox
+                {...props}
+                value={departmentId}
+                onChange={(value) => {
+                  setDepartmentId(value);
+                  setCourseIds([]);
+                }}
+                placeholder="Choose a department"
+                options={departments.map((d) => ({ value: d.id, label: d.name }))}
+              />
+            )}
+          </Field>
         </div>
-      )}
-
-      <div className="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Teacher name"
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark sm:col-span-2"
-        />
-        <Combobox
-          value={departmentId}
-          onChange={(v) => {
-            setDepartmentId(v);
-            setSelectedCourseIds([]);
-          }}
-          options={[
-            { value: '', label: 'Department' },
-            ...departments.map((d) => ({ value: d.id, label: d.name })),
-          ]}
-          className="h-11 rounded-lg border border-line bg-card px-3 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-      </div>
-
-      {departmentId && (
-        <div className="mb-3">
-          <p className="mb-1.5 text-xs text-muted dark:text-muted-dark">
-            Courses this teacher teaches (optional — can also assign later)
-          </p>
-          {coursesForNewTeacher.length === 0 ? (
-            <p className="text-xs text-muted dark:text-muted-dark">
-              No courses in this department yet — add some in the Courses tab first.
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {coursesForNewTeacher.map((c) => (
-                <label
-                  key={c.id}
-                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${
-                    selectedCourseIds.includes(c.id)
-                      ? 'border-accent bg-accent/10 text-accent'
-                      : 'border-line text-muted dark:border-line-dark dark:text-muted-dark'
-                  }`}
-                >
+        {departmentId && options.length > 0 && (
+          <fieldset>
+            <legend className="mb-1.5 text-sm font-semibold text-foreground">
+              Courses <span className="font-normal text-muted">(optional)</span>
+            </legend>
+            <div className="grid gap-x-4 sm:grid-cols-2">
+              {options.map((course) => (
+                <label key={course.id} className="flex min-h-10 items-center gap-2.5 text-foreground">
                   <input
                     type="checkbox"
-                    className="hidden"
-                    checked={selectedCourseIds.includes(c.id)}
-                    onChange={() => toggleSelectedCourse(c.id)}
+                    checked={courseIds.includes(course.id)}
+                    onChange={() =>
+                      setCourseIds((ids) =>
+                        ids.includes(course.id)
+                          ? ids.filter((id) => id !== course.id)
+                          : [...ids, course.id],
+                      )
+                    }
+                    className="h-4 w-4 shrink-0 accent-accent"
                   />
-                  {c.code ? `${c.code} — ${c.name}` : c.name}
+                  {formatCourse(course)}
                 </label>
               ))}
             </div>
-          )}
-        </div>
-      )}
-
-      <Button
-        label="Add teacher"
-        onPress={handleAdd}
-        loading={adding}
-        disabled={name.trim().length === 0 || !departmentId}
-        className="mb-4"
-      />
-
-      {teachers.length === 0 ? (
-        <StateMessage icon={AlertTriangle} title="No teachers yet" />
-      ) : (
-        teachers.map((t) => (
-          <div
-            key={t.id}
-            className="mb-2 rounded-xl border border-line bg-card px-4 py-3 dark:border-line-dark dark:bg-card-dark"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-foreground dark:text-foreground-dark">{t.name}</p>
-                <p className="text-xs text-muted dark:text-muted-dark">
-                  {t.department ?? 'No department'} ·{' '}
-                  {t.courses.map((c) => c.code ?? c.name).join(', ') || 'No courses assigned'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleDelete(t.id)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-red-500/10 text-red-600"
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-            <div className="mt-2 flex gap-2">
-              <Combobox
-                value={assignCourseId[t.id] ?? ''}
-                onChange={(v) => setAssignCourseId((prev) => ({ ...prev, [t.id]: v }))}
-                containerClassName="flex-1"
-                options={[
-                  {
-                    value: '',
-                    label: t.departmentId
-                      ? 'Assign course…'
-                      : 'Set a department first to assign courses',
-                  },
-                  // Filtered to the teacher's own department — an earlier version listed
-                  // every course from every department here, making it easy to
-                  // accidentally assign a teacher a course outside their own department.
-                  ...courses
-                    .filter((c) => c.departmentId === t.departmentId)
-                    .map((c) => ({ value: c.id, label: c.code ? `${c.code} — ${c.name}` : c.name })),
-                ]}
-                className="h-9 rounded-lg border border-line bg-background px-2 text-xs text-foreground dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark"
-              />
-              <button
-                type="button"
-                onClick={() => handleAssign(t.id)}
-                disabled={!t.departmentId}
-                className="rounded-lg border border-line px-3 text-xs font-medium text-foreground disabled:opacity-50 dark:border-line-dark dark:text-foreground-dark"
-              >
-                Assign
-              </button>
-            </div>
-          </div>
-        ))
-      )}
-    </div>
+          </fieldset>
+        )}
+        <ErrorNotice message={error} />
+        <Button type="submit" label="Add teacher" loading={busyId === 'add'} disabled={!ready} />
+      </form>
+    </section>
   );
 }

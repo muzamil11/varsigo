@@ -1,4 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.110.2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.110.2';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -11,7 +11,10 @@ function sanitizeText(input: unknown): string {
 
 function requiredEnv(name: string): string {
   const value = Deno.env.get(name);
-  if (!value) throw new Error(`Missing ${name}`);
+  if (!value) {
+    console.error(`Missing ${name}`);
+    throw new Error('This feature isn’t set up yet.');
+  }
   return value;
 }
 
@@ -36,9 +39,67 @@ async function verifyAdminEmail(authHeader: string | null): Promise<void> {
 
   const data = await response.json();
   const email = data?.users?.[0]?.email;
-  if (!response.ok || normalizeEmail(email) !== normalizeEmail(adminEmail)) {
+  if (!response.ok || !email) throw new Error('Invalid Firebase token.');
+  if (normalizeEmail(email) !== normalizeEmail(adminEmail)) {
     throw new Error('Not authorized.');
   }
+}
+
+/** Deletes a paper and its files. The bucket is public, so a file left behind
+ *  would still open for anyone who has its address. */
+async function deleteUpload(
+  supabase: SupabaseClient,
+  uploadId: string,
+): Promise<{ error: { message: string } | null }> {
+  const { data, error: readError } = await supabase
+    .from('uploads')
+    .select('file_url, file_urls')
+    .eq('id', uploadId)
+    .maybeSingle();
+  if (readError) return { error: readError };
+
+  const { error } = await supabase.from('uploads').delete().eq('id', uploadId);
+  if (error || !data) return { error };
+
+  const bucketUrl = `${requiredEnv('SUPABASE_URL')}/storage/v1/object/public/papers/`;
+  const urls = new Set<string>([data.file_url, ...(data.file_urls ?? [])].filter(Boolean));
+  const paths = [...urls]
+    .filter((url) => url.startsWith(bucketUrl))
+    .map((url) => decodeURIComponent(url.slice(bucketUrl.length)));
+  if (paths.length > 0) {
+    const removed = await supabase.storage.from('papers').remove(paths);
+    if (removed.error) console.error('Could not remove files', paths, removed.error);
+  }
+  return { error: null };
+}
+
+const SETTINGS_COLUMNS = [
+  'reviews_require_approval',
+  'uploads_require_approval',
+  'teacher_suggestions_require_approval',
+  'important_links_require_approval',
+];
+
+function webUrl(input: unknown): string {
+  try {
+    const url = new URL(String(input ?? '').trim());
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url.toString();
+  } catch {
+    // Falls through to the message below.
+  }
+  throw new Error('Enter a valid web address.');
+}
+
+/** Errors thrown by this file carry a message meant for the person using the
+ *  app. Anything from the database is logged and replaced with a general one. */
+function errorResponse(error: unknown): Response {
+  const own = error instanceof Error && !('code' in error);
+  if (!own) console.error(error);
+  const message = own ? error.message : 'Something went wrong on our side. Please try again in a moment.';
+  let status = own ? 400 : 500;
+  if (/^(Missing|Invalid) Firebase token/.test(message)) status = 401;
+  if (message === 'Not authorized.') status = 403;
+  return Response.json({ error: message }, { status, headers: corsHeaders });
 }
 
 Deno.serve(async (req) => {
@@ -62,7 +123,8 @@ Deno.serve(async (req) => {
       case 'approveReview':
         ({ error } = await supabase
           .from('reviews')
-          .update({ approved: true })
+          // Also settles any reports: an admin has now looked at it.
+          .update({ approved: true, reported: false, reported_count: 0, moderation_priority: 0 })
           .eq('id', payload.reviewId));
         break;
       case 'rejectReview':
@@ -75,7 +137,7 @@ Deno.serve(async (req) => {
           .eq('id', payload.uploadId));
         break;
       case 'rejectUpload':
-        ({ error } = await supabase.from('uploads').delete().eq('id', payload.uploadId));
+        ({ error } = await deleteUpload(supabase, String(payload.uploadId)));
         break;
       case 'updateUpload':
         ({ error } = await supabase
@@ -219,6 +281,43 @@ Deno.serve(async (req) => {
         ({ error } = await supabase.from(table).update({ status: 'hidden' }).eq('id', report?.id));
         break;
       }
+      case 'addLink': {
+        const title = sanitizeText(payload.title);
+        if (!title) throw new Error('Title is required.');
+        ({ error } = await supabase.from('important_links').insert({
+          title,
+          subtitle: sanitizeText(payload.subtitle) || null,
+          url: webUrl(payload.url),
+          folder_id: payload.folderId ?? null,
+          approved: true,
+        }));
+        break;
+      }
+      case 'approveLink':
+        ({ error } = await supabase
+          .from('important_links')
+          .update({ approved: true })
+          .eq('id', payload.linkId));
+        break;
+      case 'setLinkFolder':
+        ({ error } = await supabase
+          .from('important_links')
+          .update({ folder_id: payload.folderId ?? null })
+          .eq('id', payload.linkId));
+        break;
+      case 'deleteLink':
+        ({ error } = await supabase.from('important_links').delete().eq('id', payload.linkId));
+        break;
+      case 'updateModerationSettings': {
+        const changes = Object.fromEntries(
+          Object.entries(payload.settings ?? {}).filter(
+            ([column, value]) => SETTINGS_COLUMNS.includes(column) && typeof value === 'boolean',
+          ),
+        );
+        if (Object.keys(changes).length === 0) throw new Error('No settings to change.');
+        ({ error } = await supabase.from('moderation_settings').update(changes).eq('id', true));
+        break;
+      }
       default:
         throw new Error(`Unknown admin action: ${action}`);
     }
@@ -226,9 +325,6 @@ Deno.serve(async (req) => {
     if (error) throw error;
     return Response.json({ data: null }, { headers: corsHeaders });
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : 'Admin action failed.' },
-      { status: 401, headers: corsHeaders },
-    );
+    return errorResponse(error);
   }
 });

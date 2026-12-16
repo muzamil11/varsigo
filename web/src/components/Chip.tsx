@@ -6,25 +6,28 @@ interface ChipProps {
   onPress?: () => void;
 }
 
-/** Pill-shaped filter chip; filled with accent when selected. */
+/** Filter toggle. Place a set of these inside a ChipGroup. */
 export function Chip({ label, selected = false, onPress }: ChipProps) {
   return (
     <button
       type="button"
       onClick={onPress}
-      className={
+      aria-pressed={selected}
+      className={`min-h-9 max-w-full truncate rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
         selected
-          ? 'mb-2 mr-2 max-w-full shrink-0 rounded-full bg-accent px-4 py-1.5'
-          : 'mb-2 mr-2 max-w-full shrink-0 rounded-full border border-line bg-card px-4 py-1.5 dark:border-line-dark dark:bg-card-dark'
-      }
+          ? 'border-accent bg-accent font-semibold text-white'
+          : 'border-line bg-card text-foreground hover:bg-inset'
+      }`}
     >
-      <span
-        className={`block max-w-[70vw] truncate ${
-          selected ? 'text-sm font-medium text-white' : 'text-sm text-muted dark:text-muted-dark'
-        }`}
-      >
-        {label}
-      </span>
+      {label}
     </button>
+  );
+}
+
+export function ChipGroup({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {children}
+    </div>
   );
 }

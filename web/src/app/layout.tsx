@@ -1,15 +1,16 @@
 import type { Metadata } from 'next';
-import React from 'react';
+import React, { Suspense } from 'react';
 
 import { AnalyticsPageviewTracker, ErrorBoundary } from '@/components';
 import { Footer } from '@/components/Footer';
 import { Header } from '@/components/Header';
 import { SITE_URL } from '@/lib/site';
+import { UrlParamSync } from '@/lib/useUrlParam';
 import './globals.css';
 
-const SITE_TITLE = 'NEDHub - NED University Teacher Reviews, Past Papers & FAQ';
+const SITE_TITLE = 'NEDHub: NED past papers, teacher reviews and student Q&A';
 const SITE_DESCRIPTION =
-  'NEDHub helps NED University students find honest teacher reviews, past papers, notes, and answers to common university questions.';
+  'Past papers and notes, teacher reviews, a GPA calculator and answers to common questions, shared by NED University students.';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -42,13 +43,16 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body
-        className="flex min-h-screen flex-col bg-background antialiased dark:bg-background-dark"
+        className="flex min-h-screen flex-col bg-background antialiased"
         suppressHydrationWarning
       >
         <ErrorBoundary>
           <AnalyticsPageviewTracker />
+          <Suspense fallback={null}>
+            <UrlParamSync />
+          </Suspense>
           <Header />
-          <main className="flex-1">{children}</main>
+          <main id="main" tabIndex={-1} className="flex flex-1 flex-col outline-none">{children}</main>
           <Footer />
         </ErrorBoundary>
       </body>

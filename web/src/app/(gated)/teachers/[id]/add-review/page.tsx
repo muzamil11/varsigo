@@ -1,242 +1,254 @@
 'use client';
 
-import { Clock, Star } from 'lucide-react';
-import { useParams, useRouter } from 'next/navigation';
-import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Star } from 'lucide-react';
+import { useParams } from 'next/navigation';
+import React, { useEffect, useId, useRef, useState } from 'react';
 
-import { Button, Chip, Screen, Switch } from '@/components';
+import {
+  AnonymousToggle,
+  BackLink,
+  Button,
+  ButtonLink,
+  Combobox,
+  ErrorNotice,
+  Field,
+  focusFirstError,
+  INPUT_CLASS,
+  PageHeader,
+  PageShell,
+  Screen,
+  StateMessage,
+} from '@/components';
 import { formatCourse } from '@/features/courses/types';
 import { fetchTeacherPublicById, submitReview } from '@/features/teachers/api';
-import type { TeacherDetail } from '@/features/teachers/data';
+import { METRIC_LABELS, type TeacherDetail, type TeacherQualityKey } from '@/features/teachers/data';
 import { trackEvent } from '@/lib/analytics';
+import { messageOf } from '@/lib/errors';
 import { useAuthStore } from '@/store/authStore';
-
-function ScoreSelector({
-  label,
-  low,
-  high,
-  value,
-  onChange,
-}: {
-  label: string;
-  low: string;
-  high: string;
-  value: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div className="mb-5">
-      <p className="mb-2 text-sm font-medium text-foreground dark:text-foreground-dark">{label}</p>
-      <div className="flex gap-2">
-        {[1, 2, 3, 4, 5].map((score) => (
-          <button
-            key={score}
-            type="button"
-            onClick={() => onChange(score)}
-            className="flex h-10 w-10 items-center justify-center rounded-full"
-            aria-label={`${score} out of 5`}
-          >
-            <Star
-              size={22}
-              className={score <= value ? 'fill-accent text-accent' : 'text-line dark:text-line-dark'}
-            />
-          </button>
-        ))}
-      </div>
-      <div className="mt-1 flex justify-between text-xs text-muted dark:text-muted-dark">
-        <span>1 · {low}</span>
-        <span>5 · {high}</span>
-      </div>
-    </div>
-  );
-}
 
 const MIN_COMMENT_LENGTH = 10;
 
-export default function AddReviewPage() {
-  const router = useRouter();
-  const params = useParams<{ id: string }>();
-  const teacherId = params.id;
-  const user = useAuthStore((s) => s.user);
+const SCALES: { key: TeacherQualityKey; low: string; high: string }[] = [
+  { key: 'teaching', low: 'Poor', high: 'Excellent' },
+  { key: 'grading', low: 'Unfair', high: 'Very fair' },
+  { key: 'attendance', low: 'Very strict', high: 'Very lenient' },
+  { key: 'helpfulness', low: 'Hard to approach', high: 'Easy to approach' },
+];
 
-  const [teacher, setTeacher] = useState<
-    Pick<TeacherDetail, 'id' | 'name' | 'department' | 'courses' | 'verificationStatus'> | null
-  >(null);
-  const [courseId, setCourseId] = useState<string | null>(null);
-  const [teaching, setTeaching] = useState(0);
-  const [grading, setGrading] = useState(0);
-  const [attendance, setAttendance] = useState(0);
-  const [helpfulness, setHelpfulness] = useState(0);
+export default function AddReviewPage() {
+  const { id: teacherId } = useParams<{ id: string }>();
+  const userId = useAuthStore((s) => s.user?.id);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  const [teacher, setTeacher] = useState<Pick<TeacherDetail, 'name' | 'courses'> | null | undefined>(
+    undefined,
+  );
+  const [scores, setScores] = useState<Partial<Record<TeacherQualityKey, number>>>({});
+  const [courseId, setCourseId] = useState('');
   const [comment, setComment] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
+  const [checked, setChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The form works without the teacher's name and courses, so a failed lookup
+  // doesn't stop someone from writing a review.
   useEffect(() => {
     fetchTeacherPublicById(teacherId)
-      .then((t) => setTeacher(t))
-      .catch(() => setTeacher(null));
+      .then(setTeacher)
+      .catch(() => setTeacher(undefined));
   }, [teacherId]);
 
-  const trimmedComment = comment.trim();
-  const canSubmit =
-    teaching > 0 &&
-    grading > 0 &&
-    attendance > 0 &&
-    helpfulness > 0 &&
-    trimmedComment.length >= MIN_COMMENT_LENGTH &&
-    !submitting;
+  const commentError =
+    checked && comment.trim().length < MIN_COMMENT_LENGTH
+      ? `Write at least ${MIN_COMMENT_LENGTH} characters.`
+      : null;
 
-  const handleSubmit = async () => {
-    if (!user || !canSubmit) return;
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setChecked(true);
+    const { teaching, grading, attendance, helpfulness } = scores;
+    if (
+      !userId ||
+      !teaching ||
+      !grading ||
+      !attendance ||
+      !helpfulness ||
+      comment.trim().length < MIN_COMMENT_LENGTH
+    ) {
+      focusFirstError(formRef.current);
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       await submitReview({
         teacherId,
-        courseId,
-        userId: user.id,
+        courseId: courseId || null,
+        userId,
         teachingScore: teaching,
         gradingScore: grading,
         attendanceScore: attendance,
         helpfulnessScore: helpfulness,
-        comment: trimmedComment,
+        comment: comment.trim(),
         isAnonymous,
       });
-      setSubmitted(true);
       trackEvent('review_submitted');
+      setSubmitted(true);
+      window.scrollTo(0, 0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not submit review.');
+      setError(messageOf(err));
       setSubmitting(false);
     }
   };
 
-  // There's no toast system on web yet (see ReviewsSection's handleReport),
-  // so this confirmation screen is the only signal the reviewer gets that
-  // their submission actually landed and is awaiting moderation — a plain
-  // silent redirect back to the teacher page here would leave them unsure
-  // whether the submit even worked.
+  if (teacher === null) {
+    return (
+      <Screen>
+        <StateMessage
+          icon={Star}
+          as="h1"
+          title="This teacher isn’t listed"
+          subtitle="They may have been removed."
+        >
+          <ButtonLink href="/teachers" label="See all teachers" />
+        </StateMessage>
+      </Screen>
+    );
+  }
+
   if (submitted) {
     return (
       <Screen>
-        <div className="mx-auto flex min-h-[60vh] max-w-xl flex-col items-center justify-center px-4 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-accent/10">
-            <Clock className="text-accent" size={28} />
-          </div>
-          <h1 className="mt-4 text-xl font-bold text-foreground dark:text-foreground-dark">
-            Review submitted
-          </h1>
-          <p className="mt-2 text-sm text-muted dark:text-muted-dark">
-            Thanks! Your review is pending moderation and will appear once approved.
-          </p>
-          <Button
-            label="Back to teacher"
-            onPress={() => router.push(`/teachers/${teacherId}`)}
-            className="mt-6"
-          />
-        </div>
+        <StateMessage
+          icon={CheckCircle2}
+          as="h1"
+          title="Thanks, your review is in"
+          subtitle="New reviews are normally checked by an admin first. Until it’s approved, you’ll see yours on the teacher’s page marked as visible only to you."
+        >
+          <ButtonLink href={`/teachers/${teacherId}`} label="Back to teacher" />
+        </StateMessage>
       </Screen>
     );
   }
 
   return (
     <Screen>
-      <div className="mx-auto max-w-xl px-4 py-6">
-        <h1 className="text-2xl font-bold text-foreground dark:text-foreground-dark">
-          Review {teacher?.name ?? 'this teacher'}
-        </h1>
-        <p className="mb-6 text-sm text-muted dark:text-muted-dark">
-          Your review is moderated before it appears publicly.
-        </p>
-
-        <ScoreSelector
-          label="Teaching quality"
-          low="Poor"
-          high="Excellent"
-          value={teaching}
-          onChange={setTeaching}
+      <PageShell narrow>
+        <BackLink href={`/teachers/${teacherId}`} label={teacher?.name ?? 'Back to teacher'} />
+        <PageHeader
+          title={teacher ? `Review ${teacher.name}` : 'Write a review'}
+          description="Describe the teaching, not the person. Reviews are checked before other students see them."
         />
-        <ScoreSelector
-          label="Grading fairness"
-          low="Unfair"
-          high="Very fair"
-          value={grading}
-          onChange={setGrading}
-        />
-        <ScoreSelector
-          label="Attendance leniency"
-          low="Very strict"
-          high="Very lenient"
-          value={attendance}
-          onChange={setAttendance}
-        />
-        <ScoreSelector
-          label="Helpfulness"
-          low="Not approachable"
-          high="Very approachable"
-          value={helpfulness}
-          onChange={setHelpfulness}
-        />
-
-        {teacher && teacher.courses.length > 0 && (
-          <div className="mb-5">
-            <p className="mb-2 text-sm font-medium text-foreground dark:text-foreground-dark">
-              Course context
-            </p>
-            <p className="mb-3 text-xs text-muted dark:text-muted-dark">
-              Optional. Pick the course this review is about.
-            </p>
-            <div className="flex flex-wrap">
-              <Chip label="General" selected={courseId === null} onPress={() => setCourseId(null)} />
-              {teacher.courses.map((course) => (
-                <Chip
-                  key={course.id}
-                  label={formatCourse(course)}
-                  selected={courseId === course.id}
-                  onPress={() => setCourseId(course.id)}
+        <form ref={formRef} onSubmit={submit} noValidate className="space-y-8">
+          <div className="space-y-7">
+            {SCALES.map((scale) => (
+              <ScoreField
+                key={scale.key}
+                label={METRIC_LABELS[scale.key]}
+                low={scale.low}
+                high={scale.high}
+                value={scores[scale.key] ?? 0}
+                onChange={(value) => setScores((current) => ({ ...current, [scale.key]: value }))}
+                error={checked && !scores[scale.key]}
+              />
+            ))}
+          </div>
+          {teacher && teacher.courses.length > 0 && (
+            <Field label="Course you took" optional>
+              {(props) => (
+                <Combobox
+                  {...props}
+                  value={courseId}
+                  onChange={setCourseId}
+                  options={[
+                    { value: '', label: 'Not about one course' },
+                    ...teacher.courses.map((c) => ({ value: c.id, label: formatCourse(c) })),
+                  ]}
                 />
-              ))}
-            </div>
-          </div>
-        )}
-
-        <p className="mb-2 text-sm font-medium text-foreground dark:text-foreground-dark">
-          Comment
-        </p>
-        <textarea
-          value={comment}
-          onChange={(e) => setComment(e.target.value)}
-          rows={4}
-          placeholder="Share your experience with this teacher…"
-          className="mb-4 w-full rounded-xl border border-line bg-card p-3 text-sm text-foreground outline-none dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark"
-        />
-        {trimmedComment.length < MIN_COMMENT_LENGTH && (
-          <p className="mb-4 text-xs text-muted dark:text-muted-dark">
-            Write at least {MIN_COMMENT_LENGTH} characters before submitting.
-          </p>
-        )}
-
-        <div className="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-line bg-card p-4 dark:border-line-dark dark:bg-card-dark">
-          <div>
-            <p className="text-sm font-medium text-foreground dark:text-foreground-dark">
-              Post anonymously
-            </p>
-            <p className="mt-0.5 text-xs text-muted dark:text-muted-dark">
-              Your name will never be shown with this review.
-            </p>
-          </div>
-          <Switch checked={isAnonymous} onChange={setIsAnonymous} label="Post anonymously" />
-        </div>
-
-        {error && (
-          <p className="mb-4 rounded-lg border border-line bg-card px-3 py-2 text-sm text-foreground dark:border-line-dark dark:bg-card-dark dark:text-foreground-dark">
-            {error}
-          </p>
-        )}
-
-        <Button label="Submit review" onPress={handleSubmit} loading={submitting} disabled={!canSubmit} />
-      </div>
+              )}
+            </Field>
+          )}
+          <Field
+            label="Your review"
+            hint="What helped, what didn’t, and what you wish you’d known before registering."
+            error={commentError}
+            required
+          >
+            {(props) => (
+              <textarea
+                {...props}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                rows={6}
+                className={INPUT_CLASS}
+              />
+            )}
+          </Field>
+          <AnonymousToggle checked={isAnonymous} onChange={setIsAnonymous} />
+          <ErrorNotice message={error} />
+          <Button type="submit" label="Submit review" loading={submitting} />
+        </form>
+      </PageShell>
     </Screen>
+  );
+}
+
+/** Five radio buttons drawn as stars, so arrow keys work. */
+function ScoreField({
+  label,
+  low,
+  high,
+  value,
+  onChange,
+  error,
+}: {
+  label: string;
+  low: string;
+  high: string;
+  value: number;
+  onChange: (value: number) => void;
+  error: boolean;
+}) {
+  const id = useId();
+  return (
+    <fieldset aria-describedby={error ? `${id}-error` : undefined}>
+      <legend className="text-sm font-semibold text-foreground">{label}</legend>
+      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="-ml-2 flex">
+          {[1, 2, 3, 4, 5].map((score) => (
+            <label
+              key={score}
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-control hover:bg-inset has-focus-visible:outline-2 has-focus-visible:outline-link"
+            >
+              <input
+                type="radio"
+                name={id}
+                value={score}
+                checked={score === value}
+                onChange={() => onChange(score)}
+                data-invalid={error || undefined}
+                aria-label={`${score} out of 5${score === 1 ? `, ${low}` : score === 5 ? `, ${high}` : ''}`}
+                className="sr-only"
+              />
+              <Star
+                size={26}
+                className={score <= value ? 'fill-star text-star' : 'text-control'}
+                aria-hidden
+              />
+            </label>
+          ))}
+        </div>
+        <span className="text-sm text-muted">
+          {value ? `${value} of 5` : `1 is ${low.toLowerCase()}, 5 is ${high.toLowerCase()}`}
+        </span>
+      </div>
+      {error && (
+        <p id={`${id}-error`} className="mt-1 text-sm text-danger">
+          Choose a score.
+        </p>
+      )}
+    </fieldset>
   );
 }

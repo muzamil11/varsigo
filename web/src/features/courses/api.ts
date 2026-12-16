@@ -1,3 +1,4 @@
+import { isMissingSchemaError } from '@/lib/errors';
 import { supabase, toFriendlyError } from '@/lib/supabase';
 import type { Course } from './types';
 
@@ -7,13 +8,6 @@ interface RawCourseRow {
   name: string;
   department_id: string | null;
   departments: { name: string } | null;
-}
-
-function isMissingSchemaError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return /does not exist|column .* does not exist|relationship .* could not be found|schema cache/i.test(
-    message,
-  );
 }
 
 export async function fetchCourses(departmentId?: string): Promise<Course[]> {

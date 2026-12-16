@@ -11,8 +11,9 @@
     "doctor": "npx expo-doctor",
     "check:deps": "expo install --check",
     "web:lint": "npm --prefix web run lint",
+    "web:test": "tsx --tsconfig web/tsconfig.json --test web/tests/*.test.ts",
     "web:build": "npm --prefix web run build",
-    "release:check": "npm run typecheck && npm run doctor && npm run check:deps && npm run web:lint && npm run web:build",
+    "release:check": "npm run typecheck && npm run doctor && npm run check:deps && npm run web:lint && npm run web:test && npm run web:build",
     "seed": "tsx src/lib/seed.ts"
   },
   "dependencies": {

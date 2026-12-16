@@ -29,12 +29,35 @@ export interface PaperFolder {
 }
 
 export const PAPER_KIND_LABELS: Record<PaperKind, string> = {
-  past_paper: 'Past Paper',
+  past_paper: 'Past paper',
   notes: 'Notes',
 };
 
-export const PAPER_YEARS = ['All', '2026', '2025', '2024', '2023', '2022'] as const;
-export const PAPER_KIND_FILTERS = ['All', 'past_paper', 'notes'] as const;
+/** Years offered on the upload form, newest first. */
+export function uploadYears(now = new Date()): number[] {
+  return Array.from({ length: 15 }, (_, i) => now.getFullYear() - i);
+}
+
+export function matchesPaper(
+  paper: Pick<Paper, 'title' | 'subject' | 'department' | 'folderName' | 'year'>,
+  query: string,
+): boolean {
+  const text = [paper.title, paper.subject, paper.department, paper.folderName, paper.year]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
+}
+
+/** Filename for a downloaded page: title, page number if there are several. */
+export function downloadName(paper: Pick<Paper, 'title' | 'fileUrls'>, index: number): string {
+  const url = paper.fileUrls[index];
+  const ext = url.split('?')[0].split('.').pop() ?? 'pdf';
+  return `${paper.title}${paper.fileUrls.length > 1 ? `-page-${index + 1}` : ''}.${ext}`;
+}
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png'];
 

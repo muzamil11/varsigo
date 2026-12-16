@@ -1,316 +1,283 @@
 'use client';
 
-import { Calculator, CheckCircle2, Info, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 
-import { PageShell } from '@/components';
+import { Button, ConfirmDialog, Field, INPUT_CLASS, PageHeader, PageShell } from '@/components';
 import { trackEvent } from '@/lib/analytics';
-import { GradingScaleTable } from './GradingScaleTable';
+import { plural } from '@/lib/format';
 import {
   calculateCumulativeGpa,
   calculateSemester,
+  cgpaError,
+  creditHoursError,
   emptyCourseRow,
   GRADE_OPTIONS,
+  parseSavedGpa,
   type CourseRow,
 } from './data';
-
-const INPUT_CLASS =
-  'h-11 w-full rounded-xl border border-line bg-background px-3 text-sm text-foreground outline-none focus:border-accent dark:border-line-dark dark:bg-background-dark dark:text-foreground-dark';
+import { GradingScaleTable } from './GradingScaleTable';
 
 const STORAGE_KEY = 'nedhub-gpa-calculator-v1';
-const SAVE_DEBOUNCE_MS = 400;
+const SAVE_DELAY_MS = 400;
+const START_ROWS = 4;
 
-interface StoredGpaState {
-  courses?: CourseRow[];
-  previousCgpa?: string;
-  previousCreditHours?: string;
-}
-
-function formatGpa(value: number | null): string {
-  return value === null ? '—' : value.toFixed(2);
-}
+const startingRows = () =>
+  Array.from({ length: START_ROWS }, (_, index) => emptyCourseRow(`row-${index}`));
 
 export function GpaCalculator() {
-  const makeId = useId();
-  const [nextRowNumber, setNextRowNumber] = useState(2);
-  const [courses, setCourses] = useState<CourseRow[]>([emptyCourseRow(`${makeId}-1`)]);
+  const [courses, setCourses] = useState<CourseRow[]>(startingRows);
   const [previousCgpa, setPreviousCgpa] = useState('');
-  const [previousCreditHours, setPreviousCreditHours] = useState('');
-  const [restoredFromDevice, setRestoredFromDevice] = useState(false);
-  const trackedRef = useRef(false);
-  const trackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const skipNextSaveRef = useRef(true);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [previousHours, setPreviousHours] = useState('');
+  const [restored, setRestored] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const ready = useRef(false);
+  const tracked = useRef(false);
+  const nextId = useRef(0);
 
-  const semester = useMemo(() => calculateSemester(courses), [courses]);
+  const semester = calculateSemester(courses);
+  const cumulative = calculateCumulativeGpa(semester, previousCgpa, previousHours);
+  const ungraded = courses.filter((c) => c.name.trim() && !c.grade).length;
 
-  const cumulative = useMemo(() => {
-    const prevCgpa = Number(previousCgpa);
-    const prevHours = Number(previousCreditHours);
-    if (!previousCgpa || !previousCreditHours) return null;
-    if (!Number.isFinite(prevCgpa) || !Number.isFinite(prevHours) || prevHours <= 0) return null;
-    return calculateCumulativeGpa(semester.qualityPoints, semester.countedCreditHours, prevCgpa, prevHours);
-  }, [semester, previousCgpa, previousCreditHours]);
-
-  // Restore once on mount, before the save effect below can run with (and
-  // persist) the blank default state. Private browsing / blocked storage
-  // just means we start fresh — never a hard failure.
   useEffect(() => {
+    let saved = null;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as StoredGpaState;
-      if (Array.isArray(parsed.courses) && parsed.courses.length > 0) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional one-time restore from localStorage on mount
-        setCourses(parsed.courses);
-        setNextRowNumber(parsed.courses.length + 1);
-        setRestoredFromDevice(true);
-      }
-      if (typeof parsed.previousCgpa === 'string') setPreviousCgpa(parsed.previousCgpa);
-      if (typeof parsed.previousCreditHours === 'string') setPreviousCreditHours(parsed.previousCreditHours);
+      saved = parseSavedGpa(localStorage.getItem(STORAGE_KEY));
     } catch {
-      // ignore — nothing saved, or storage isn't available
+      // Storage is blocked; the calculator still works, it just won't remember.
+    }
+    if (saved) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore after hydration
+      setCourses(saved.courses);
+      setPreviousCgpa(saved.previousCgpa);
+      setPreviousHours(saved.previousCreditHours);
+      setRestored(true);
     }
   }, []);
 
-  // Debounced autosave to this browser only — never sent anywhere. Skips
-  // its very first run (the initial mount) so it can't overwrite a saved
-  // state with the blank default before the restore effect above has had
-  // a chance to apply.
   useEffect(() => {
-    if (skipNextSaveRef.current) {
-      skipNextSaveRef.current = false;
+    // Skip the first run, which would save the blank form over a saved one.
+    if (!ready.current) {
+      ready.current = true;
       return undefined;
     }
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
+    const timer = setTimeout(() => {
       try {
-        const state: StoredGpaState = { courses, previousCgpa, previousCreditHours };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({ courses, previousCgpa, previousCreditHours: previousHours }),
+        );
       } catch {
-        // ignore — private browsing / storage full or blocked
+        // As above.
       }
-    }, SAVE_DEBOUNCE_MS);
-    return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-    };
-  }, [courses, previousCgpa, previousCreditHours]);
+    }, SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [courses, previousCgpa, previousHours]);
 
-  // Fires once, 600ms after a real GPA first appears — same debounce
-  // shape as useSearchTracking, so we don't spam an event per keystroke
-  // while someone is still entering their courses.
+  const hasGpa = semester.gpa !== null;
   useEffect(() => {
-    if (trackTimer.current) clearTimeout(trackTimer.current);
-    if (semester.gpa === null || trackedRef.current) return undefined;
-    trackTimer.current = setTimeout(() => {
-      trackedRef.current = true;
-      trackEvent('gpa_calculated', { course_count: courses.length });
-    }, 600);
-    return () => {
-      if (trackTimer.current) clearTimeout(trackTimer.current);
-    };
-  }, [semester.gpa, courses.length]);
+    if (!hasGpa || tracked.current) return;
+    tracked.current = true;
+    trackEvent('gpa_calculated', { course_count: courses.length });
+  }, [hasGpa, courses.length]);
 
-  const updateCourse = (id: string, patch: Partial<CourseRow>) => {
+  const update = (id: string, patch: Partial<CourseRow>) =>
     setCourses((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
-  };
 
-  const addCourse = () => {
-    setCourses((rows) => [...rows, emptyCourseRow(`${makeId}-${nextRowNumber}`)]);
-    setNextRowNumber((n) => n + 1);
-  };
-
-  const removeCourse = (id: string) => {
-    setCourses((rows) => (rows.length > 1 ? rows.filter((row) => row.id !== id) : rows));
-  };
-
-  const resetAll = () => {
-    setCourses([emptyCourseRow(`${makeId}-1`)]);
-    setNextRowNumber(2);
+  const clear = async () => {
+    setCourses(startingRows());
     setPreviousCgpa('');
-    setPreviousCreditHours('');
-    setRestoredFromDevice(false);
-    trackedRef.current = false;
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
-    }
+    setPreviousHours('');
+    setRestored(false);
   };
 
   return (
-    <PageShell className="max-w-4xl py-10">
-      <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-4 py-2 text-sm font-semibold text-accent">
-        <Calculator size={16} />
-        GPA &amp; CGPA Calculator
-      </div>
-      <h1 className="text-3xl font-bold text-foreground dark:text-foreground-dark sm:text-4xl">
-        GPA Calculator
-      </h1>
-      <p className="mt-3 max-w-2xl text-sm leading-6 text-muted dark:text-muted-dark sm:text-base">
-        Enter this semester&apos;s courses to get your semester GPA, then add your current CGPA
-        and total credit hours to see your new cumulative CGPA too.
-      </p>
-
-      <div className="mt-5 flex gap-3 rounded-2xl border border-accent/30 bg-accent/10 p-4">
-        <Info size={18} className="mt-0.5 shrink-0 text-accent" />
-        <div className="text-sm leading-6 text-foreground dark:text-foreground-dark">
-          <p className="font-semibold">What you&apos;ll need</p>
-          <p className="mt-1 text-muted dark:text-muted-dark">
-            For each course, you&apos;ll need its{' '}
-            <strong className="text-foreground dark:text-foreground-dark">credit hours</strong>{' '}
-            and the grade you got — check your transcript, DMC, or course outline if
-            you&apos;re not sure of a course&apos;s credit hours. For the cumulative CGPA
-            below, enter your current CGPA and total credit hours completed so far —
-            you don&apos;t have to re-enter every past semester.
-          </p>
-        </div>
-      </div>
-
-      <section className="mt-6 overflow-hidden rounded-2xl border border-line bg-card dark:border-line-dark dark:bg-card-dark">
-        <div className="border-b border-line px-5 py-4 dark:border-line-dark">
-          <p className="text-sm font-semibold text-foreground dark:text-foreground-dark">
-            This semester&apos;s courses
-          </p>
-        </div>
-
-        <div className="hidden gap-3 px-4 pt-4 text-xs font-semibold uppercase tracking-wide text-muted dark:text-muted-dark sm:grid sm:grid-cols-[1fr_110px_1fr_40px]">
-          <span>Course (optional)</span>
-          <span>Credit hrs</span>
-          <span>Grade</span>
-          <span />
-        </div>
-
-        <div className="divide-y divide-line dark:divide-line-dark">
-          {courses.map((course, index) => (
-            <div key={course.id} className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-[1fr_110px_1fr_40px] sm:items-center">
-              <input
-                value={course.name}
-                onChange={(e) => updateCourse(course.id, { name: e.target.value })}
-                placeholder={`Course ${index + 1} (optional)`}
-                className={INPUT_CLASS}
-              />
-              <div>
-                <span className="mb-1 block text-xs font-medium text-muted dark:text-muted-dark sm:hidden">
-                  Credit hours
-                </span>
-                <input
-                  value={course.creditHours}
-                  onChange={(e) => updateCourse(course.id, { creditHours: e.target.value })}
-                  inputMode="decimal"
-                  placeholder="Credit hrs"
-                  aria-label="Credit hours"
-                  className={INPUT_CLASS}
-                />
-              </div>
-              <div>
-                <span className="mb-1 block text-xs font-medium text-muted dark:text-muted-dark sm:hidden">
-                  Grade
-                </span>
-                <select
-                  value={course.grade}
-                  onChange={(e) => updateCourse(course.id, { grade: e.target.value })}
-                  aria-label="Grade"
-                  className={INPUT_CLASS}
+    <PageShell>
+      <PageHeader
+        title="GPA calculator"
+        description="Choose your grades to see this semester’s GPA. Add your current CGPA to see what it becomes."
+      />
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section className="rounded-surface border border-line bg-card">
+          <h2 className="border-b border-line px-4 py-3.5 font-bold text-foreground sm:px-5">
+            This semester’s courses
+          </h2>
+          <ul className="divide-y divide-line">
+            {courses.map((course, index) => {
+              const hoursError = creditHoursError(course.creditHours);
+              const name = course.name.trim() || `course ${index + 1}`;
+              return (
+                <li
+                  key={course.id}
+                  className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.75rem] items-end gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_7rem_11rem_2.75rem] sm:px-5"
                 >
-                  {GRADE_OPTIONS.map((option) => (
-                    <option key={option.code} value={option.code}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                onClick={() => removeCourse(course.id)}
-                disabled={courses.length === 1}
-                aria-label="Remove course"
-                className="flex h-11 w-11 items-center justify-center justify-self-start rounded-xl border border-line text-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-30 dark:border-line-dark dark:text-muted-dark dark:hover:text-foreground-dark sm:justify-self-center"
-              >
-                <Trash2 size={16} />
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line p-4 dark:border-line-dark">
-          <button
-            type="button"
-            onClick={addCourse}
-            className="flex items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-sm font-medium text-foreground dark:border-line-dark dark:text-foreground-dark"
-          >
-            <Plus size={16} />
-            Add course
-          </button>
-          <button
-            type="button"
-            onClick={resetAll}
-            className="flex items-center gap-1.5 text-sm font-medium text-muted hover:text-foreground dark:text-muted-dark dark:hover:text-foreground-dark"
-          >
-            <RotateCcw size={14} />
-            Reset
-          </button>
-        </div>
-      </section>
-
-      <section className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-accent/30 bg-accent/10 p-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-accent">Semester GPA</p>
-          <p className="mt-1 text-4xl font-bold text-foreground dark:text-foreground-dark">
-            {formatGpa(semester.gpa)}
-          </p>
-          <p className="mt-2 text-xs text-muted dark:text-muted-dark">
-            {semester.countedCreditHours} credit hour{semester.countedCreditHours === 1 ? '' : 's'}{' '}
-            counted toward GPA
-            {semester.totalCreditHours !== semester.countedCreditHours &&
-              ` (${semester.totalCreditHours} total entered)`}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-line bg-card p-5 dark:border-line-dark dark:bg-card-dark">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted dark:text-muted-dark">
-            New Cumulative CGPA
-          </p>
-          <p className="mt-1 text-4xl font-bold text-foreground dark:text-foreground-dark">
-            {formatGpa(cumulative)}
-          </p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <input
-              value={previousCgpa}
-              onChange={(e) => setPreviousCgpa(e.target.value)}
-              inputMode="decimal"
-              placeholder="Current CGPA"
-              aria-label="Current CGPA"
-              className={INPUT_CLASS}
+                  <div className="col-span-3 sm:col-span-1">
+                    <Field label={`Course ${index + 1}`} optional>
+                      {(props) => (
+                        <input
+                          {...props}
+                          value={course.name}
+                          onChange={(e) => update(course.id, { name: e.target.value })}
+                          className={INPUT_CLASS}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                  <Field label="Credit hours" error={hoursError}>
+                    {(props) => (
+                      <input
+                        {...props}
+                        value={course.creditHours}
+                        onChange={(e) => update(course.id, { creditHours: e.target.value })}
+                        inputMode="decimal"
+                        className={INPUT_CLASS}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Grade">
+                    {(props) => (
+                      <select
+                        {...props}
+                        value={course.grade}
+                        onChange={(e) => update(course.id, { grade: e.target.value })}
+                        className={INPUT_CLASS}
+                      >
+                        <option value="">Choose</option>
+                        <optgroup label="Counted">
+                          {GRADE_OPTIONS.filter((g) => g.gradePoint !== null).map((g) => (
+                            <option key={g.code} value={g.code}>
+                              {g.code} ({g.gradePoint!.toFixed(1)})
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Not counted in GPA">
+                          {GRADE_OPTIONS.filter((g) => g.gradePoint === null).map((g) => (
+                            <option key={g.code} value={g.code}>
+                              {g.code}: {g.detail}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </select>
+                    )}
+                  </Field>
+                  <button
+                    type="button"
+                    onClick={() => setCourses((rows) => rows.filter((r) => r.id !== course.id))}
+                    disabled={courses.length === 1}
+                    aria-label={`Remove ${name}`}
+                    className="flex h-11 w-11 items-center justify-center rounded-control text-muted hover:bg-inset hover:text-danger disabled:opacity-30"
+                  >
+                    <Trash2 size={17} aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap justify-between gap-2 border-t border-line p-4 sm:px-5">
+            <Button
+              label="Add course"
+              icon={Plus}
+              variant="ghost"
+              onPress={() =>
+                setCourses((rows) => [...rows, emptyCourseRow(`added-${nextId.current++}`)])
+              }
             />
-            <input
-              value={previousCreditHours}
-              onChange={(e) => setPreviousCreditHours(e.target.value)}
-              inputMode="decimal"
-              placeholder="Credit hrs so far"
-              aria-label="Total credit hours so far"
-              className={INPUT_CLASS}
-            />
+            <Button label="Clear all" variant="ghost" onPress={() => setConfirmClear(true)} />
           </div>
-          <p className="mt-2 text-xs text-muted dark:text-muted-dark">
-            Optional — leave blank to see just this semester&apos;s GPA.
-          </p>
-        </div>
-      </section>
+        </section>
 
-      <div className="mt-4 flex items-center gap-2 text-xs text-muted dark:text-muted-dark">
-        <CheckCircle2 size={14} className="shrink-0 text-accent" />
-        {restoredFromDevice
-          ? 'Restored what you entered last time on this device.'
-          : 'Autosaved on this device as you type — never sent anywhere, and never tied to your account.'}
+        <aside className="space-y-4 lg:sticky lg:top-24">
+          <div className="rounded-surface bg-navy p-5 text-white">
+            <div aria-live="polite">
+              <p className="text-sm font-semibold text-white/80">Semester GPA</p>
+              <p className="mt-1 text-4xl font-bold tabular-nums">{semester.gpa?.toFixed(2) ?? '–'}</p>
+              <p className="mt-1 text-sm leading-6 text-white/80">
+                {hasGpa
+                  ? `From ${plural(semester.countedCreditHours, 'credit hour')}`
+                  : 'Choose a grade to begin'}
+                {ungraded > 0 && `. ${plural(ungraded, 'course')} still without a grade`}
+              </p>
+              {cumulative !== null && (
+                <>
+                  <p className="mt-5 border-t border-white/20 pt-4 text-sm font-semibold text-white/80">
+                    New CGPA
+                  </p>
+                  <p className="mt-1 text-4xl font-bold tabular-nums">{cumulative.toFixed(2)}</p>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="rounded-surface border border-line bg-card p-5">
+            <h2 className="font-bold text-foreground">Work out your new CGPA</h2>
+            <p className="mb-4 mt-1 text-sm leading-6 text-muted">
+              Use your CGPA and credit hours from before this semester.
+            </p>
+            <div className="space-y-4">
+              <Field label="Current CGPA" error={cgpaError(previousCgpa)}>
+                {(props) => (
+                  <input
+                    {...props}
+                    value={previousCgpa}
+                    onChange={(e) => setPreviousCgpa(e.target.value)}
+                    inputMode="decimal"
+                    className={INPUT_CLASS}
+                  />
+                )}
+              </Field>
+              <Field label="Credit hours so far" error={creditHoursError(previousHours)}>
+                {(props) => (
+                  <input
+                    {...props}
+                    value={previousHours}
+                    onChange={(e) => setPreviousHours(e.target.value)}
+                    inputMode="decimal"
+                    className={INPUT_CLASS}
+                  />
+                )}
+              </Field>
+            </div>
+          </div>
+        </aside>
       </div>
 
-      <GradingScaleTable />
+      {/* On a phone the results sit below a long list, so they also follow along. */}
+      {hasGpa && (
+        <p
+          aria-hidden
+          className="sticky bottom-3 z-10 mt-4 flex justify-between gap-4 rounded-surface bg-navy px-4 py-3 text-white shadow-lg lg:hidden"
+        >
+          <span>
+            Semester GPA <strong className="tabular-nums">{semester.gpa?.toFixed(2)}</strong>
+          </span>
+          {cumulative !== null && (
+            <span>
+              New CGPA <strong className="tabular-nums">{cumulative.toFixed(2)}</strong>
+            </span>
+          )}
+        </p>
+      )}
 
-      <p className="mt-6 text-xs leading-5 text-muted dark:text-muted-dark">
-        Based on NED University&apos;s official grading scale. This is an unofficial estimate —
-        always confirm against your actual transcript.
-      </p>
+      <div className="mt-6 space-y-4">
+        <p className="text-sm leading-6 text-muted">
+          {restored
+            ? 'We brought back what you entered last time. It’s saved only in this browser.'
+            : 'What you enter is saved only in this browser.'}{' '}
+          This is an estimate; your transcript is the official record. If you repeated a course to
+          improve its grade, the new CGPA here won’t account for the old grade being replaced.
+        </p>
+        <GradingScaleTable />
+      </div>
+
+      {confirmClear && (
+        <ConfirmDialog
+          title="Clear everything?"
+          confirmLabel="Clear all"
+          onConfirm={clear}
+          onClose={() => setConfirmClear(false)}
+        >
+          This removes your courses and grades from this browser.
+        </ConfirmDialog>
+      )}
     </PageShell>
   );
 }

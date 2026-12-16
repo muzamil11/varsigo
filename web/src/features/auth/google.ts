@@ -9,6 +9,7 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 
+import { NETWORK_ERROR_MESSAGE } from '@/lib/errors';
 import { firebaseAuth, firebaseAuthReady } from '@/lib/firebase';
 
 function friendlyGoogleError(error: unknown): string {
@@ -18,10 +19,10 @@ function friendlyGoogleError(error: unknown): string {
     return 'Sign-in was cancelled.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'This domain is not authorized for sign-in yet. Contact the site admin.';
+    return 'Sign-in isn’t set up for this address yet. Please let us know from the Contact page.';
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return `Something went wrong: ${message}`;
+  if (code === 'auth/network-request-failed') return NETWORK_ERROR_MESSAGE;
+  return 'Google sign-in didn’t finish. Please try again.';
 }
 
 /** Starts sign-in via popup on every device, including mobile — the

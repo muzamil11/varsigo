@@ -30,3 +30,7 @@ export interface AnswerItem {
 export interface QuestionDetail extends QuestionListItem {
   answers: AnswerItem[];
 }
+
+/** Minimum lengths enforced by the community-action Edge Function. */
+export const MIN_QUESTION_LENGTH = 12;
+export const MIN_ANSWER_LENGTH = 8;
