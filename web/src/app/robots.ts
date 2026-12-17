@@ -28,6 +28,7 @@ export default function robots(): MetadataRoute.Robots {
         '/questions',
         '/login',
         '/onboarding-name',
+        '/submissions',
         '/privacy-notice',
         '/papers/upload',
         '/papers/*/questions',

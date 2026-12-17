@@ -227,6 +227,18 @@ Deno.serve(async (req) => {
     const reviewId = payload.reviewId;
     if (!reviewId) throw new Error('Missing reviewId.');
 
+    // Each student counts once, however often they press the button.
+    const reporterId = await getOrCreateUserId(supabase, identity);
+    const { data: added, error: reportError } = await supabase
+      .from('review_reports')
+      .upsert(
+        { review_id: reviewId, user_id: reporterId },
+        { onConflict: 'review_id,user_id', ignoreDuplicates: true },
+      )
+      .select('review_id');
+    if (reportError) throw reportError;
+    if (!added?.length) return Response.json({ data: null }, { headers: corsHeaders });
+
     const { data: review, error: fetchError } = await supabase
       .from('reviews')
       .select('reported_count')

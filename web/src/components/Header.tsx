@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, GraduationCap, LogOut, Menu, Pencil, Search, Shield, X } from 'lucide-react';
+import { ChevronDown, GraduationCap, Inbox, LogOut, Menu, Pencil, Search, Shield, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import React, { useEffect, useRef, useState } from 'react';
@@ -147,6 +147,10 @@ export function Header() {
                     </p>
                     <p className="truncate text-sm text-muted">{user?.email}</p>
                   </div>
+                  <Link href="/submissions" onClick={close} className={MENU_ITEM}>
+                    <Inbox size={16} className="text-muted" aria-hidden />
+                    My submissions
+                  </Link>
                   <Link href="/onboarding-name" onClick={close} className={MENU_ITEM}>
                     <Pencil size={16} className="text-muted" aria-hidden />
                     Edit display name
