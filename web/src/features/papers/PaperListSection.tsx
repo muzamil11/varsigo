@@ -204,7 +204,11 @@ function PaperRow({
   return (
     <li className="flex flex-col gap-3 p-4 sm:px-5 md:flex-row md:items-center md:gap-6">
       <div className="min-w-0 flex-1">
-        <h3 className="font-bold leading-6 text-foreground [overflow-wrap:anywhere]">{paper.title}</h3>
+        <h3 className="font-bold leading-6 text-foreground [overflow-wrap:anywhere]">
+          <Link href={`/papers/${paper.id}`} className="hover:underline">
+            {paper.title}
+          </Link>
+        </h3>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted">
           <Badge tone={paper.kind === 'notes' ? 'neutral' : 'accent'}>
             {PAPER_KIND_LABELS[paper.kind]}

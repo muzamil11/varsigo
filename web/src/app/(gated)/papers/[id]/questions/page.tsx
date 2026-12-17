@@ -48,7 +48,7 @@ export default function PaperQuestionsPage() {
     <Screen>
       <PageShell className="max-w-[920px]">
         <BackLink
-          href={title ? `/papers?q=${encodeURIComponent(title)}` : '/papers'}
+          href={`/papers/${paperId}`}
           label="Back to papers"
         />
         <PageHeader

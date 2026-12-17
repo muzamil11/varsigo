@@ -151,7 +151,7 @@ export default function QuestionDetailPage() {
                   <p className="mt-3 text-sm text-muted">
                     About{' '}
                     <Link
-                      href={`/papers?q=${encodeURIComponent(question.paperTitle)}`}
+                      href={`/papers/${question.paperId}`}
                       className="font-semibold text-link hover:underline"
                     >
                       {question.paperTitle}

@@ -11,9 +11,17 @@ const TOOL =
   'inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-control border border-line bg-card px-2.5 text-sm font-semibold text-foreground hover:bg-inset disabled:opacity-40';
 
 /** Full-screen reader for a paper's pages. Arrow keys turn pages. */
-export function PaperViewer({ paper, onClose }: { paper: Paper; onClose: () => void }) {
+export function PaperViewer({ 
+  paper,
+  startPage = 0,
+  onClose,
+}: {
+  paper: Paper;
+  startPage?: number;
+  onClose: () => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(startPage);
   // Display only: straightens a sideways photo without touching the file.
   const [rotation, setRotation] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);

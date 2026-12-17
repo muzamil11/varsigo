@@ -118,7 +118,7 @@ export default async function HomePage() {
                 {papers.map((paper) => (
                   <li key={paper.id}>
                     <Link
-                      href={`/papers?q=${encodeURIComponent(paper.title)}`}
+                      href={`/papers/${paper.id}`}
                       className="flex items-center gap-3 px-4 py-3.5 -outline-offset-2 hover:bg-inset sm:px-5"
                     >
                       <span className="min-w-0 flex-1">

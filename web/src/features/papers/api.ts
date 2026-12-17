@@ -27,6 +27,7 @@ interface SignedUploadSlot {
 }
 
 export interface PaperFilters {
+  id?: string;
   departmentId?: string;
   year?: number;
   kind?: PaperKind;
@@ -53,6 +54,7 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
       .eq('approved', true)
       .order('created_at', { ascending: false });
 
+    if (filters.id) query = query.eq('id', filters.id);
     if (filters.departmentId) query = query.eq('department_id', filters.departmentId);
     if (filters.year) query = query.eq('year', filters.year);
     if (filters.kind) query = query.eq('type', filters.kind);
@@ -88,6 +90,14 @@ export async function fetchPapers(filters: PaperFilters = {}): Promise<Paper[]> 
   } catch (error) {
     throw new Error(toFriendlyError(error));
   }
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** One published paper, or null if there is no such paper. */
+export async function fetchPaperById(id: string): Promise<Paper | null> {
+  if (!UUID.test(id)) return null;
+  return (await fetchPapers({ id }))[0] ?? null;
 }
 
 /** How many open questions link to each paper. Extra detail only, so a failure

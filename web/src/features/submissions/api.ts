@@ -6,7 +6,7 @@ const url = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/my-submissions
 type Row<T> = T & { id: string; created_at: string };
 
 interface RawSubmissions {
-  papers: Row<{ title: string; subject: string | null; folder_id: string | null; approved: boolean }>[];
+  papers: Row<{ title: string; subject: string | null; approved: boolean }>[];
   reviews: Row<{
     comment: string | null;
     teacher_id: string;
@@ -54,7 +54,7 @@ export async function fetchMySubmissions(): Promise<Submission[]> {
       title: row.title,
       detail: row.subject ?? undefined,
       status: review(row.approved),
-      href: row.folder_id ? `/papers/folder/${row.folder_id}` : '/papers',
+      href: `/papers/${row.id}`,
     })),
     ...raw.reviews.map((row) => ({
       id: row.id,

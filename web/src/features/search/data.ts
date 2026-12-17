@@ -59,7 +59,7 @@ export function searchPapers(papers: Paper[], query: string): SearchResult[] {
       id: p.id,
       title: p.title,
       subtitle: [p.subject, p.year, p.department].filter(Boolean).join(' · '),
-      href: `/papers?q=${encodeURIComponent(p.title)}`,
+      href: `/papers/${p.id}`,
     }));
 }
 
