@@ -46,7 +46,7 @@ export default function PaperQuestionsPage() {
 
   return (
     <Screen>
-      <PageShell className="max-w-[920px]">
+      <PageShell>
         <BackLink
           href={`/papers/${paperId}`}
           label="Back to papers"

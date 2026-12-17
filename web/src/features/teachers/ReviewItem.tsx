@@ -28,7 +28,7 @@ export function ReviewItem({
         <Rating value={reviewOverall(review)} />
       </div>
       {review.comment && (
-        <p className="mt-2 whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+        <p className="mt-2 max-w-4xl whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
           {review.comment}
         </p>
       )}

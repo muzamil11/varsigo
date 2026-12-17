@@ -28,7 +28,7 @@ export default function MySubmissionsPage() {
   const [closing, setClosing] = useState<Submission | null>(null);
 
   return (
-    <PageShell narrow>
+    <PageShell>
       <PageHeader
         title="My submissions"
         description="Everything you’ve sent, and whether it’s published yet. Papers, reviews and links that weren’t approved are removed from this list."

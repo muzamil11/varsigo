@@ -4,7 +4,8 @@ import React from 'react';
 
 export const APP_CONTAINER_CLASS = 'mx-auto w-full max-w-[1200px] px-4 sm:px-6';
 
-/** Page container. `narrow` is for forms and reading. */
+/** Page container. Every page lines up with the header; `narrow` keeps forms
+ *  and long text to a readable width without moving that left edge. */
 export function PageShell({
   children,
   narrow = false,
@@ -15,10 +16,8 @@ export function PageShell({
   className?: string;
 }) {
   return (
-    <div
-      className={`animate-fade-in ${narrow ? 'mx-auto w-full max-w-[768px] px-4 sm:px-6' : APP_CONTAINER_CLASS} py-8 sm:py-10 ${className}`}
-    >
-      {children}
+    <div className={`animate-fade-in ${APP_CONTAINER_CLASS} py-8 sm:py-10 ${className}`}>
+      {narrow ? <div className="max-w-[768px]">{children}</div> : children}
     </div>
   );
 }

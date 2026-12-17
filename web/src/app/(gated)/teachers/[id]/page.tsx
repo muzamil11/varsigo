@@ -35,7 +35,7 @@ export default async function TeacherDetailPage({ params }: Props) {
 
   return (
     <Screen>
-      <PageShell className="max-w-[920px]">
+      <PageShell>
         <BackLink href="/teachers" label="All teachers" />
         <h1 className="text-[1.75rem] font-bold leading-tight tracking-tight text-foreground sm:text-4xl">
           {teacher.name}

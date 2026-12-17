@@ -14,12 +14,14 @@ export function AuthStep({
 }) {
   return (
     <Screen>
-      <PageShell narrow className="max-w-[480px] sm:py-16">
-        <Card className="sm:p-8">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
-          {description && <p className="mt-2 leading-7 text-muted">{description}</p>}
-          <div className="mt-6">{children}</div>
-        </Card>
+      <PageShell className="sm:py-16">
+        <div className="mx-auto max-w-[432px]">
+          <Card className="sm:p-8">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+            {description && <p className="mt-2 leading-7 text-muted">{description}</p>}
+            <div className="mt-6">{children}</div>
+          </Card>
+        </div>
       </PageShell>
     </Screen>
   );

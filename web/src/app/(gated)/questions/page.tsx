@@ -134,7 +134,7 @@ export default function QuestionsPage() {
 
   return (
     <Screen>
-      <PageShell className="max-w-[920px]">
+      <PageShell>
         <PageHeader
           title="Student Q&A"
           description="Ask about courses, registration, exams or campus life. Check whether it’s been answered first."

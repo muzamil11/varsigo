@@ -62,7 +62,7 @@ export function FaqAccordion() {
   }, []);
 
   return (
-    <PageShell narrow>
+    <PageShell>
       <PageHeader
         title="Frequently asked questions"
         description="Admissions, results and academic documents at NED. Fees and dates change, so confirm them on the official NED website before you act."
@@ -122,7 +122,7 @@ function FaqEntry({ item }: { item: FaqItem }) {
           aria-hidden
         />
       </summary>
-      <p className="px-4 pb-5 leading-7 text-muted sm:px-5">
+      <p className="max-w-4xl px-4 pb-5 leading-7 text-muted sm:px-5">
         <Answer text={item.answer} />
       </p>
     </details>

@@ -100,7 +100,7 @@ export default function QuestionDetailPage() {
 
   return (
     <Screen>
-      <PageShell narrow>
+      <PageShell>
         <BackLink href="/questions" label="All questions" />
         {!question ? (
           loadError ? (
@@ -132,7 +132,7 @@ export default function QuestionDetailPage() {
                   {question.title}
                 </h1>
                 {question.body && (
-                  <p className="mt-3 whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+                  <p className="mt-3 max-w-4xl whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
                     {question.body}
                   </p>
                 )}
@@ -202,7 +202,7 @@ export default function QuestionDetailPage() {
                             Accepted answer
                           </Badge>
                         )}
-                        <p className="whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
+                        <p className="max-w-4xl whitespace-pre-line leading-7 text-foreground [overflow-wrap:anywhere]">
                           {answer.body}
                         </p>
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">

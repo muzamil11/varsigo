@@ -94,7 +94,7 @@ export function GlobalSearch() {
   const loading = !sources;
 
   return (
-    <PageShell narrow>
+    <PageShell>
       <PageHeader title="Search" />
       <SearchBar
         value={text}
